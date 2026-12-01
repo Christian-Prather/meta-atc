@@ -75,12 +75,12 @@ status_file() { echo "$efivars/RootfsStatusSlot$(letter "$1")-$guid"; }
 unbootable() {
   local f
   f="$(status_file "$1")"
-  [ -e "$f" ] && [ "$(tail -c +5 "$f" | tr '\000\377' 'zf')" = fzzz ]
+  [ -e "$f" ] && [ "$(cat "$f" | tail -c +5 | tr '\000\377' 'zf')" = fzzz ]
 }
 mark_unbootable() { printf '\007\000\000\000\377\000\000\000' > "$(status_file "$1")"; }
 # The data bytes of a variable file in hex, or "-" when it does not exist.
 data_hex() {
-  if [ -e "$1" ]; then tail -c +5 "$1" | od -An -v -tx1 | tr -d ' \n'; else echo -; fi
+  if [ -e "$1" ]; then cat "$1" | tail -c +5 | od -An -v -tx1 | tr -d ' \n'; else echo -; fi
 }
 usage() {
   echo "Invalid command: $*" >&2
@@ -131,7 +131,7 @@ esac
 
 # The test-only calls are not logged: calls and seq hold what the backend did.
 printf '%s\n' "$*" >> "$state/calls"
-atc_state="$(tail -c +5 "$efivars/AtcSlotState-02a2442b-c5ad-47ce-a9c6-41083c3b727d" 2> /dev/null || echo -)"
+atc_state="$( { cat "$efivars/AtcSlotState-02a2442b-c5ad-47ce-a9c6-41083c3b727d" 2> /dev/null || echo "####-"; } | tail -c +5)"
 printf '%s | %s | A=%s B=%s\n' "$*" "$atc_state" \
   "$(data_hex "$(status_file 0)")" "$(data_hex "$(status_file 1)")" >> "$state/seq"
 
