@@ -46,28 +46,42 @@ cat > "$tmp/bin/fake-reboot" << 'EOF'
 printf 'reboot %s\n' "$*" >> "$(dirname "$0")/../nvbootctrl/seq"
 EOF
 cp "$tmp/bin/fake-reboot" "$tmp/bin/systemctl"
-# A fake tail passes through to the real one. With FAKE_TAIL_FAIL_AFTER=<n> set,
+# A fake cat passes through to the real one. With FAKE_TAIL_FAIL_AFTER=<n> set,
 # each read of a RootfsStatusSlot variable after the first n fails, as an
-# efivarfs read error would.
-real_tail="$(command -v tail)"
-cat > "$tmp/bin/tail" << EOF
+# efivarfs read error would. The backend reads a variable with cat (efi_data).
+real_cat="$(command -v cat)"
+cat > "$tmp/bin/cat" << EOF
 #!/bin/sh
 case "\$*" in
   *RootfsStatusSlot*)
     if [ -n "\${FAKE_TAIL_FAIL_AFTER:-}" ]; then
       ctr="\$(dirname "\$0")/../tail-reads"
-      n=\$(( \$(cat "\$ctr" 2> /dev/null || echo 0) + 1 ))
+      n=\$(( \$("$real_cat" "\$ctr" 2> /dev/null || echo 0) + 1 ))
       echo "\$n" > "\$ctr"
       if [ "\$n" -gt "\$FAKE_TAIL_FAIL_AFTER" ]; then
-        echo "tail: read error" >&2
+        echo "cat: read error" >&2
         exit 1
       fi
     fi
     ;;
 esac
+exec "$real_cat" "\$@"
+EOF
+# A fake tail refuses a seek in an efivars directory, as efivarfs does on the
+# L4T 5.15 kernel. tail -c +<n> on a file seeks, so the backend must not run
+# tail on a variable itself.
+real_tail="$(command -v tail)"
+cat > "$tmp/bin/tail" << EOF
+#!/bin/sh
+case "\$*" in
+  */efivars/*)
+    echo "tail: cannot seek to relative offset 4: Illegal seek" >&2
+    exit 1
+    ;;
+esac
 exec "$real_tail" "\$@"
 EOF
-chmod +x "$tmp/bin/nvbootctrl" "$tmp/bin/chattr" "$tmp/bin/fake-reboot" "$tmp/bin/systemctl" "$tmp/bin/tail"
+chmod +x "$tmp/bin/nvbootctrl" "$tmp/bin/chattr" "$tmp/bin/fake-reboot" "$tmp/bin/systemctl" "$tmp/bin/tail" "$tmp/bin/cat"
 export ATC_NVBOOTCTRL_REBOOT="$tmp/bin/fake-reboot"
 state="$tmp/nvbootctrl"
 efi="$tmp/efivars"

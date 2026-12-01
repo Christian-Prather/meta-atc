@@ -224,6 +224,23 @@ efi_write() {
 # device. If it does occur, a refusal here would stop `rauc status` and the
 # first install. A variable that is present with the wrong size is still
 # refused. The hardware proof records the real state of a freshly flashed board.
+# efi_data <variable> <out>: write the data bytes of an EFI variable, without
+# its 4 attribute bytes, to <out>. efivarfs refuses a seek on the L4T 5.15
+# kernel ("Illegal seek"), and `tail -c +5` seeks on a file. So cat reads the
+# variable from the start into a regular file, and tail cuts that copy. Each
+# step has its own exit status, so a failed read is not taken as data.
+efi_data() {
+  raw="$2.raw"
+  if ! cat "$1" > "$raw"; then
+    rm -f "$raw"
+    return 1
+  fi
+  tail -c +5 "$raw" > "$2"
+  rc=$?
+  rm -f "$raw"
+  return "$rc"
+}
+
 status_read() {
   file="$EFIVARS/RootfsStatusSlot$1-$NV_GUID"
   if [ ! -e "$file" ]; then
@@ -235,7 +252,7 @@ status_read() {
   # shell variable cannot, so it goes to a file. In a pipeline the status is
   # the last command's, so a failed read would decode as normal.
   data="$(mktemp "${LOCK%/*}/atc-nvbootctrl.XXXXXX")" || fail "cannot make a temporary file in ${LOCK%/*}"
-  if ! tail -c +5 "$file" > "$data"; then
+  if ! efi_data "$file" "$data"; then
     rm -f "$data"
     fail "cannot read $file"
   fi
@@ -257,7 +274,13 @@ status_write() {
 # ok=1 needs a trial: a confirm of no slot is not a state.
 state_read() {
   [ -e "$STATE_VAR" ] || return 1
-  line="$(tail -c +5 "$STATE_VAR" 2> /dev/null)" || return 2
+  data="$(mktemp "${LOCK%/*}/atc-nvbootctrl.XXXXXX")" || return 2
+  if ! efi_data "$STATE_VAR" "$data" 2> /dev/null; then
+    rm -f "$data"
+    return 2
+  fi
+  line="$(cat "$data")"
+  rm -f "$data"
   case "$line" in
     "steady="[AB]" trial=none ok=0" | "steady="[AB]" trial="[AB]" ok="[01]) ;;
     *) return 2 ;;
