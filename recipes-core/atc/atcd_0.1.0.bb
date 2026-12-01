@@ -60,8 +60,8 @@ INHIBIT_SYSROOT_STRIP = "1"
 
 # The track and version of the pinned release. Both must equal the values in
 # files/atcd-release/index.json, or install-atcd.sh refuses the index.
-ATCD_TRACK = "nightly"
-ATCD_VERSION = "0.2.6-rc.202611202013.g2c7d0dfbc381"
+ATCD_TRACK = "stable"
+ATCD_VERSION = "0.2.6"
 
 # The layer's own files for the device-side install: the units, the store
 # seed, the tmpfiles entry, the hook user's stop timeout and sudoers rule.
@@ -132,14 +132,14 @@ ATCD_TARGET:aarch64 = "linux-aarch64-musl"
 # The sha256 of the atcd binary of ATCD_VERSION for each target. It is the
 # "digest" of the agency/atcd entry in the signed index, and the blob address.
 ATCD_SHA256 = ""
-ATCD_SHA256:x86-64 = "0eec49f3fe072aa333d4c989c45dfdf11ae096e9a935ba17eb8520df52a3e588"
-ATCD_SHA256:aarch64 = "539859d551eef311890aee625ad65a26b7eaee86ee3bf2ed68a9bd264463a5e8"
+ATCD_SHA256:x86-64 = "3e6103b03ce76b00879883590e069cdeff966bb710bfce6c70e631dfaf4536c9"
+ATCD_SHA256:aarch64 = "ca36d2b393a3dcf34ca214329c91d0ca1d65d39bf29d726bfd9401bc8b5fb720"
 
 # The boot-confirm guard of the same release. It is the "digest" of the
 # agency/atcd-boot-confirm entry, target "any", in the signed index. do_compile
 # refuses a guard that the signed index does not name. In follow mode the
 # recipe takes it from the index, like ATCD_SHA256.
-ATCD_GUARD_SHA256 = "f91e86a53f5c5b6d7728bf0745f215e9f7bd4e832790b2ed56a068b6ecf549f6"
+ATCD_GUARD_SHA256 = "f3959b158f044d7fb498649d1bb0fdf5db1a54102b807609dc82b4841ccc2e9f"
 
 # The podman bundle of the same release for each target. It is the "digest"
 # of the agency/podman entry in the signed index, and the blob address. The
@@ -148,8 +148,8 @@ ATCD_GUARD_SHA256 = "f91e86a53f5c5b6d7728bf0745f215e9f7bd4e832790b2ed56a068b6ecf
 # digest that the signed index does not name for ATCD_TARGET. In follow mode
 # the recipe takes both values from the index, like ATCD_SHA256.
 ATCD_PODMAN_SHA256 = ""
-ATCD_PODMAN_SHA256:x86-64 = "5b021086a5987864954e426523be1bad95daaa0bdcfa0c3579d3507b118ca62f"
-ATCD_PODMAN_SHA256:aarch64 = "54f42723bd766de411b02daf13736d52a23818a0317a48a83b38848dbcbf0ab2"
+ATCD_PODMAN_SHA256:x86-64 = "f9752f2a085f0e2868edf120f8385fb1ebc3e7f37453cb91b550ada405d7f32b"
+ATCD_PODMAN_SHA256:aarch64 = "e52f8b6aa74c7012a849b85cc41a45936f2b096ccb61966ceb1ab7f1d5a867ac"
 ATCD_PODMAN_FILE = "podman-${ATCD_PODMAN_SHA256}.tar.zst"
 
 # The sha256 of install-atcd.sh, the script that verifies the index. It is
