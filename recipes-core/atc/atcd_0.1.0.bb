@@ -60,8 +60,8 @@ INHIBIT_SYSROOT_STRIP = "1"
 
 # The track and version of the pinned release. Both must equal the values in
 # files/atcd-release/index.json, or install-atcd.sh refuses the index.
-ATCD_TRACK = "stable"
-ATCD_VERSION = "0.2.6"
+ATCD_TRACK = "nightly"
+ATCD_VERSION = "0.2.6-rc.202611300801.g39daa7cc7a6c"
 
 # The layer's own files for the device-side install: the units, the store
 # seed, the tmpfiles entry, the hook user's stop timeout and sudoers rule.
@@ -132,8 +132,8 @@ ATCD_TARGET:aarch64 = "linux-aarch64-musl"
 # The sha256 of the atcd binary of ATCD_VERSION for each target. It is the
 # "digest" of the agency/atcd entry in the signed index, and the blob address.
 ATCD_SHA256 = ""
-ATCD_SHA256:x86-64 = "3e6103b03ce76b00879883590e069cdeff966bb710bfce6c70e631dfaf4536c9"
-ATCD_SHA256:aarch64 = "ca36d2b393a3dcf34ca214329c91d0ca1d65d39bf29d726bfd9401bc8b5fb720"
+ATCD_SHA256:x86-64 = "3faff2de21c7019d409a708761ade9c6d290e9fa586d9ff7abb36edda3e92ec8"
+ATCD_SHA256:aarch64 = "9b1d90744696c038537f28d3b9c8ea03d7caf333a5c746b85238f86ba362a384"
 
 # The boot-confirm guard of the same release. It is the "digest" of the
 # agency/atcd-boot-confirm entry, target "any", in the signed index. do_compile
