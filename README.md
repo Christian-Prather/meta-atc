@@ -392,6 +392,7 @@ whole-disk image written to a running device erases its store and its identity.
 | `ATCD_NETRC_DIR` | empty | a directory with a `.netrc` file for the atcd download. See "Fetch credential" |
 | `ATC_BUNDLE_FORMAT` | `verity` | `crypt` builds an encrypted bundle. See "Streaming and crypt bundles" |
 | `ATC_BUNDLE_ADAPTIVE` | empty | `block-hash-index` makes the bundle's rootfs image adaptive. See "Streaming and crypt bundles" |
+| `ATC_BUNDLE_SQUASHFS_BLOCK` | `64k` when adaptive, else empty | The squashfs block size of the bundle. A smaller block moves fewer bytes per changed block, and makes the bundle larger |
 | `ATC_RAUC_ENCRYPTION_KEY_FILE`, `ATC_RAUC_ENCRYPTION_CERT_FILE` | empty | absolute paths of the device key pair for `crypt` bundles. See "Streaming and crypt bundles" |
 | `ATC_RAUC_CHILD_SLOTS` | empty | `1` adds kernel and dtb child slots and keeps the RAUC status on `UDA`, on a Jetson only. A lab layout. See "Child slots and a shared RAUC status (lab)" |
 

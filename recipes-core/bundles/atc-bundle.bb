@@ -31,6 +31,17 @@ ATC_BUNDLE_ADAPTIVE ?= ""
 # signature does not see. A change of either opt-in must write a new manifest.
 do_configure[vardeps] += "ATC_BUNDLE_FORMAT ATC_BUNDLE_ADAPTIVE"
 
+# The squashfs block size of an adaptive bundle. Each block that the slots do
+# not hold costs one whole squashfs block over the network, so a smaller block
+# moves fewer bytes. Measured on qemux86-64 with a one-file change to a 290 MB
+# ext4 image (RAUC 1.15.2, crypt): 64 KiB blocks downloaded 9.3% of the
+# bundle. 16 KiB blocks downloaded 6.6%, but they made the bundle 4.7% larger
+# and a full install sent 10 times more requests. RAUC's documentation uses
+# 64k as its example (advanced.rst, "Adaptive Updates"). Empty: mksquashfs's
+# default (128 KiB).
+ATC_BUNDLE_SQUASHFS_BLOCK ?= "${@'64k' if d.getVar('ATC_BUNDLE_ADAPTIVE') else ''}"
+BUNDLE_ARGS += "${@'--mksquashfs-args=\"-b %s\"' % d.getVar('ATC_BUNDLE_SQUASHFS_BLOCK') if d.getVar('ATC_BUNDLE_SQUASHFS_BLOCK') else ''}"
+
 # Must equal `compatible=` in recipes-core/rauc/files/system.conf. RAUC refuses
 # a bundle whose compatible string differs. scripts/check-atc-ab-layout.sh
 # fails when the two disagree.
