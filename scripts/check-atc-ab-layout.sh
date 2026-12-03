@@ -248,8 +248,19 @@ fi
 [ "$(bb_value RAUC_BUNDLE_COMPATIBLE "$BUNDLE")" = "$(conf_value system compatible)" ] ||
   fail "the bundle's RAUC_BUNDLE_COMPATIBLE is not system.conf's compatible; RAUC" \
     "refuses every bundle"
-[ "$(bb_value RAUC_BUNDLE_FORMAT "$BUNDLE")" = verity ] ||
-  fail "the bundle is not verity, and system.conf accepts verity only"
+# verity by default. The crypt opt-in is verity with an encrypted payload,
+# and the image accepts it only with a device key (rauc-conf-atc.inc). No
+# setting builds a plain bundle.
+# shellcheck disable=SC2016  # a literal bitbake ${...} reference
+[ "$(bb_value RAUC_BUNDLE_FORMAT "$BUNDLE")" = '${ATC_BUNDLE_FORMAT}' ] ||
+  fail "the bundle's RAUC_BUNDLE_FORMAT is not \${ATC_BUNDLE_FORMAT}"
+grep -qx 'ATC_BUNDLE_FORMAT ?= "verity"' "$BUNDLE" ||
+  fail "the bundle is not verity by default, and system.conf accepts verity only"
+grep -qxF "    if fmt not in ('verity', 'crypt'):" "$BUNDLE" ||
+  fail "the bundle does not refuse an ATC_BUNDLE_FORMAT other than verity or crypt"
+if grep -qE '^[^#]*bundle-formats=.*plain' "$RAUC_CONF_APPEND"; then
+  fail "rauc-conf-atc.inc writes a bundle-formats line that accepts plain bundles"
+fi
 [ "$(bb_value RAUC_SLOT_rootfs "$BUNDLE")" = atc-image-slot ] ||
   fail "the bundle's rootfs is not atc-image-slot"
 # The trial guard is a DEVICE handler. A bundle install-check would replace

@@ -4,13 +4,20 @@
 # Generate the RAUC TEST keys for an atc image. Run it on the build host, as
 # the build user. The proof scripts read them from <cache>/atc-rauc-keys.
 #
-# Two CAs, each with one signing key:
+# Two CAs, each with one signing key, and one encryption key pair:
 #
 #   ca.cert.pem             the CA the image's keyring trusts
 #   signing.{cert,key}.pem  signs the bundles the image accepts
 #   other-ca.cert.pem       a CA the image does NOT trust
 #   other-signing.{cert,key}.pem
 #                           signs the bad-signature fault case
+#   encryption.{cert,key}.pem
+#                           the device key of a `crypt` bundle. The build
+#                           encrypts a crypt bundle to the cert
+#                           (`rauc encrypt --to`), and the image's RAUC
+#                           decrypts it with the key (system.conf
+#                           [encryption]). Self-signed: RAUC does not check
+#                           a recipient cert against the signing PKI.
 #
 # THESE ARE TEST KEYS. They never enter a repository:
 # scripts/check-meta-atc-recipe.sh fails on any *.pem, *.key or *.crt in the
@@ -66,6 +73,20 @@ make_signing_key() {
   echo "rauc-test-keys: created $dir/$prefix.cert.pem"
 }
 
+# One self-signed encryption key pair. $1 is the directory.
+make_encryption_key() {
+  local dir="$1"
+  if [ -f "$dir/encryption.cert.pem" ]; then
+    return 0
+  fi
+  openssl req -x509 -newkey rsa:3072 -nodes -sha256 -days 3650 \
+    -subj "/O=atc test/CN=atc RAUC test device encryption" \
+    -addext "basicConstraints=critical,CA:FALSE" \
+    -addext "keyUsage=critical,keyEncipherment" \
+    -keyout "$dir/encryption.key.pem" -out "$dir/encryption.cert.pem" 2> /dev/null
+  echo "rauc-test-keys: created $dir/encryption.cert.pem"
+}
+
 generate() {
   local dir="$1"
   command -v openssl > /dev/null || die "openssl is not on PATH"
@@ -74,6 +95,7 @@ generate() {
   make_signing_key "$dir" ca signing "atc RAUC test signing"
   make_ca "$dir" other-ca "atc RAUC untrusted test CA"
   make_signing_key "$dir" other-ca other-signing "atc RAUC untrusted signing"
+  make_encryption_key "$dir"
   chmod 0600 "$dir"/*.key.pem
 }
 
@@ -89,6 +111,11 @@ verify_chains() {
   if openssl verify -CAfile "$dir/ca.cert.pem" "$dir/other-signing.cert.pem" > /dev/null 2>&1; then
     die "other-signing.cert.pem chains to the TRUSTED CA"
   fi
+  # The device decrypts with the key that matches the cert the build encrypts
+  # to. A mismatched pair makes every crypt install fail on the device.
+  [ "$(openssl x509 -noout -pubkey -in "$dir/encryption.cert.pem")" = \
+    "$(openssl pkey -pubout -in "$dir/encryption.key.pem")" ] ||
+    die "encryption.key.pem does not match encryption.cert.pem"
 }
 
 self_test() {
@@ -97,9 +124,9 @@ self_test() {
   trap 'rm -rf "$tmp"' RETURN
   generate "$tmp/keys" > /dev/null
   verify_chains "$tmp/keys"
-  [ "$(find "$tmp/keys" -name '*.cert.pem' | wc -l)" = 4 ] &&
-    [ "$(find "$tmp/keys" -name '*.key.pem' | wc -l)" = 4 ] ||
-    die "self-test: the first run did not write four certificates and four keys"
+  [ "$(find "$tmp/keys" -name '*.cert.pem' | wc -l)" = 5 ] &&
+    [ "$(find "$tmp/keys" -name '*.key.pem' | wc -l)" = 5 ] ||
+    die "self-test: the first run did not write five certificates and five keys"
   cmp -s "$tmp/keys/ca.cert.pem" "$tmp/keys/other-ca.cert.pem" &&
     die "self-test: the two CAs are the same certificate"
   first="$(cd "$tmp/keys" && sha256sum -- *.pem)"
@@ -110,6 +137,8 @@ self_test() {
   [ "$(stat -c %a "$tmp/keys")" = 700 ] || die "self-test: the key directory is not 0700"
   [ "$(stat -c %a "$tmp/keys/signing.key.pem")" = 600 ] ||
     die "self-test: signing.key.pem is not 0600"
+  [ "$(stat -c %a "$tmp/keys/encryption.key.pem")" = 600 ] ||
+    die "self-test: encryption.key.pem is not 0600"
   echo "rauc-test-keys --self-test: OK"
 }
 

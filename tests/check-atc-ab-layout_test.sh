@@ -284,6 +284,13 @@ mutate "a grubenv path GRUB does not read is caught" "$CONF_REL" 's#^grubenv=/bo
 mutate "a grubenv the image does not place is caught" "$IMAGE_REL" 's#atc-grub-env/grubenv;atc/grubenv#atc-grub-env/grubenv;grubenv#'
 mutate "a bundle compatible that differs is caught" "$BUNDLE_REL" 's/^RAUC_BUNDLE_COMPATIBLE = .*/RAUC_BUNDLE_COMPATIBLE = "atc-other"/'
 mutate "a plain bundle is caught" "$BUNDLE_REL" 's/^RAUC_BUNDLE_FORMAT = .*/RAUC_BUNDLE_FORMAT = "plain"/'
+mutate "a plain default bundle format is caught" "$BUNDLE_REL" \
+  's/^ATC_BUNDLE_FORMAT ?= "verity"$/ATC_BUNDLE_FORMAT ?= "plain"/' "is not verity by default"
+mutate "a plain bundle format accepted is caught" "$BUNDLE_REL" \
+  "s/^    if fmt not in ('verity', 'crypt'):\$/    if fmt not in ('verity', 'crypt', 'plain'):/" \
+  "does not refuse an ATC_BUNDLE_FORMAT other than verity or crypt"
+mutate "crypt that also accepts plain is caught" "$RAUC_CONF_APPEND_REL" \
+  's#bundle-formats=verity crypt/#bundle-formats=plain verity crypt/#' "accepts plain bundles"
 mutate "a bundle of the wrong image is caught" "$BUNDLE_REL" 's/^RAUC_SLOT_rootfs = .*/RAUC_SLOT_rootfs = "atc-image"/'
 mutate "a bundle with no post-install hook is caught" "$BUNDLE_REL" '/^RAUC_SLOT_rootfs\[hooks\]/d'
 
