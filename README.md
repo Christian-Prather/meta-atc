@@ -43,8 +43,9 @@ With the feature, each machine gets these changes to other layers' recipes:
 | Recipe | `qemux86-64` | `qemuarm64` | `tegra234` |
 |---|---|---|---|
 | `grub-efi` | `echo`, `reboot` and `regexp` built in | none | none |
-| `linux-yocto` | the i6300esb watchdog driver built in | none | not built |
-| `rauc` | version `ATC_RAUC_VERSION`, the atc D-Bus policy, no `rauc-mark-good` | the same | the same |
+| `linux-yocto` | the i6300esb watchdog driver, NBD, dm-verity and dm-crypt built in | none | not built |
+| `linux-jammy-nvidia-tegra` | not built | not built | NBD, dm-verity and dm-crypt built in |
+| `rauc` | version `ATC_RAUC_VERSION`, streaming, the atc D-Bus policy, no `rauc-mark-good` | the same | the same |
 | `rauc-native`, `nativesdk-rauc` | version `ATC_RAUC_VERSION` | the same | the same |
 | `rauc-conf` | the GRUB `system.conf` and the keyring | the GRUB `system.conf` and the keyring | the nvbootctrl `system.conf` and the keyring |
 | meta-tegra BSP | none | none | the redundant flash layout, one boot per trial, a 4 GiB `UDA`, `panic=5`, and the flash tools under qemu on an arm64 build host |
@@ -389,10 +390,55 @@ whole-disk image written to a running device erases its store and its identity.
 | `ATC_TEST_RECIPES` | empty | `1` lets the fault bundles and images under `recipes-test/` build. They are signed with `RAUC_KEY_FILE` and do not boot, so set it only with test keys |
 | `ATC_TEGRA_REDUNDANT` | `1` | `0` selects meta-tegra's single-rootfs layout. The A/B targets are then skipped |
 | `ATCD_NETRC_DIR` | empty | a directory with a `.netrc` file for the atcd download. See "Fetch credential" |
+| `ATC_BUNDLE_FORMAT` | `verity` | `crypt` builds an encrypted bundle. See "Streaming and crypt bundles" |
+| `ATC_BUNDLE_ADAPTIVE` | empty | `block-hash-index` makes the bundle's rootfs image adaptive. See "Streaming and crypt bundles" |
+| `ATC_RAUC_ENCRYPTION_KEY_FILE`, `ATC_RAUC_ENCRYPTION_CERT_FILE` | empty | absolute paths of the device key pair for `crypt` bundles. See "Streaming and crypt bundles" |
 | `ATC_RAUC_CHILD_SLOTS` | empty | `1` adds kernel and dtb child slots and keeps the RAUC status on `UDA`, on a Jetson only. A lab layout. See "Child slots and a shared RAUC status (lab)" |
 
 Set them in `local.conf`, or in `conf/auto.conf` when a script writes
 `local.conf`.
+
+## Streaming and crypt bundles
+
+The device's RAUC can install a bundle from an HTTP URL. It reads the bundle
+with range requests, and it does not store a copy. atcd uses this for an OS
+update: it serves the bundle on a loopback URL and points RAUC at it. If RAUC
+cannot open the URL, atcd downloads the whole bundle, as before.
+
+Every A/B image has streaming. The layer builds RAUC with `network` and
+`streaming`, and builds NBD, dm-verity and dm-crypt into the kernel.
+
+Two bundle settings are opt-in:
+
+- `ATC_BUNDLE_ADAPTIVE = "block-hash-index"`: the device reads only the
+  rootfs blocks that its slots do not already hold. With streaming, only those
+  blocks cross the network.
+- `ATC_BUNDLE_FORMAT = "crypt"`: the bundle payload is encrypted. The build
+  signs the bundle, then encrypts it to the device cert. Only a device with the
+  matching key can install it.
+
+A `crypt` bundle needs a device key pair. Set the same pair for the image and
+the bundle:
+
+```
+ATC_RAUC_ENCRYPTION_KEY_FILE = "/abs/path/encryption.key.pem"
+ATC_RAUC_ENCRYPTION_CERT_FILE = "/abs/path/encryption.cert.pem"
+ATC_BUNDLE_FORMAT = "crypt"
+ATC_BUNDLE_ADAPTIVE = "block-hash-index"
+```
+
+With the pair set, the image installs the key and the cert in `/etc/rauc/`,
+and its `system.conf` accepts `verity` and `crypt` bundles. Without the pair,
+the image accepts `verity` bundles only. No setting accepts `plain` bundles.
+
+Do not ship the test pair. `scripts/rauc-test-keys.sh <dir>` writes a TEST
+pair, `encryption.key.pem` and `encryption.cert.pem`, next to the test
+signing keys. Its private key is not secret. A product makes its own pair.
+
+The key is in the image, so every device of that image shares it, and a copy
+of the image holds it. That is the "shared key" workflow in the RAUC
+documentation. For a key per device, or a key in a TPM or an HSM, change
+`[encryption]` in `system.conf` to point at it.
 
 ## Child slots and a shared RAUC status (lab)
 
