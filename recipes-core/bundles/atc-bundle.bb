@@ -22,14 +22,37 @@ SRC_URI = "file://atc-bundle-hook"
 ATC_BUNDLE_FORMAT ?= "verity"
 RAUC_BUNDLE_FORMAT = "${ATC_BUNDLE_FORMAT}"
 
-# ATC_BUNDLE_ADAPTIVE = "block-hash-index" makes the rootfs image adaptive:
-# the device's RAUC reads only the blocks that its slots do not already hold.
-# Over a streamed bundle, those are the only bytes that cross the network.
-# Empty: no adaptive method, as before.
+# ATC_BUNDLE_ADAPTIVE = "block-hash-index" makes every image of the bundle
+# adaptive: the rootfs, and on the child-slot layout also the kernel and the
+# DTB. The device's RAUC reads only the blocks that its slots do not already
+# hold. Over a streamed bundle, those are the only bytes that cross the
+# network. Empty: no adaptive method, as before.
 ATC_BUNDLE_ADAPTIVE ?= ""
 # The anonymous function below sets the adaptive flag, which the task
 # signature does not see. A change of either opt-in must write a new manifest.
 do_configure[vardeps] += "ATC_BUNDLE_FORMAT ATC_BUNDLE_ADAPTIVE"
+
+# block-hash-index hashes an image in 4096-byte blocks, and `rauc bundle`
+# refuses an adaptive image of another size. The Jetson kernel boot image
+# (48273408 bytes) and the DTB are not a multiple of 4096. So add zero bytes to
+# the end of each adaptive image in the bundle, up to the next 4 KiB. The
+# partition is larger than the image, so the zeros land in its unused tail.
+# The boot image header and the DTB header give the length to read.
+python do_configure:append() {
+    if d.getVar('ATC_BUNDLE_ADAPTIVE'):
+        import configparser
+        bundle_dir = d.getVar('BUNDLE_DIR')
+        manifest = configparser.ConfigParser(interpolation=None)
+        manifest.read(os.path.join(bundle_dir, 'manifest.raucm'))
+        for section in manifest.sections():
+            if section.startswith('image.') and manifest.has_option(section, 'adaptive'):
+                path = os.path.join(bundle_dir, manifest.get(section, 'filename'))
+                size = os.path.getsize(path)
+                padded = (size + 4095) // 4096 * 4096
+                if padded != size:
+                    bb.note("padding %s from %d to %d bytes for block-hash-index" % (path, size, padded))
+                    os.truncate(path, padded)
+}
 
 # The squashfs block size of an adaptive bundle. Each block that the slots do
 # not hold costs one whole squashfs block over the network, so a smaller block
@@ -74,7 +97,8 @@ python () {
         d.appendVarFlag('do_bundle', 'file-checksums', ' %s:False' % cert)
     adaptive = d.getVar('ATC_BUNDLE_ADAPTIVE')
     if adaptive:
-        d.setVarFlag('RAUC_SLOT_rootfs', 'adaptive', adaptive)
+        for slot in (d.getVar('RAUC_BUNDLE_SLOTS') or '').split():
+            d.setVarFlag('RAUC_SLOT_%s' % slot, 'adaptive', adaptive)
     if not d.getVar('ATC_OS_VERSION'):
         raise bb.parse.SkipRecipe(
             "ATC_OS_VERSION is empty. The bundle names the OS version its slot "
