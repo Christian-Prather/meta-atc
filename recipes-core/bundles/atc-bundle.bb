@@ -11,10 +11,59 @@ inherit bundle atc-slot-backend
 
 SRC_URI = "file://atc-bundle-hook"
 
-# verity, and nothing else. system.conf refuses plain bundles
+# verity by default. system.conf refuses plain bundles
 # (`bundle-formats=verity`), because a plain bundle over 2 GiB is the
 # CVE-2026-34155 case.
-RAUC_BUNDLE_FORMAT = "verity"
+#
+# ATC_BUNDLE_FORMAT = "crypt" builds a crypt bundle: verity with an encrypted
+# payload. The build signs it, then encrypts it to
+# ATC_RAUC_ENCRYPTION_CERT_FILE (do_bundle below). Only an image built with
+# the matching key (rauc-conf-atc.inc) accepts it.
+ATC_BUNDLE_FORMAT ?= "verity"
+RAUC_BUNDLE_FORMAT = "${ATC_BUNDLE_FORMAT}"
+
+# ATC_BUNDLE_ADAPTIVE = "block-hash-index" makes every image of the bundle
+# adaptive: the rootfs, and on the child-slot layout also the kernel and the
+# DTB. The device's RAUC reads only the blocks that its slots do not already
+# hold. Over a streamed bundle, those are the only bytes that cross the
+# network. Empty: no adaptive method, as before.
+ATC_BUNDLE_ADAPTIVE ?= ""
+# The anonymous function below sets the adaptive flag, which the task
+# signature does not see. A change of either opt-in must write a new manifest.
+do_configure[vardeps] += "ATC_BUNDLE_FORMAT ATC_BUNDLE_ADAPTIVE"
+
+# block-hash-index hashes an image in 4096-byte blocks, and `rauc bundle`
+# refuses an adaptive image of another size. The Jetson kernel boot image
+# (48273408 bytes) and the DTB are not a multiple of 4096. So add zero bytes to
+# the end of each adaptive image in the bundle, up to the next 4 KiB. The
+# partition is larger than the image, so the zeros land in its unused tail.
+# The boot image header and the DTB header give the length to read.
+python do_configure:append() {
+    if d.getVar('ATC_BUNDLE_ADAPTIVE'):
+        import configparser
+        bundle_dir = d.getVar('BUNDLE_DIR')
+        manifest = configparser.ConfigParser(interpolation=None)
+        manifest.read(os.path.join(bundle_dir, 'manifest.raucm'))
+        for section in manifest.sections():
+            if section.startswith('image.') and manifest.has_option(section, 'adaptive'):
+                path = os.path.join(bundle_dir, manifest.get(section, 'filename'))
+                size = os.path.getsize(path)
+                padded = (size + 4095) // 4096 * 4096
+                if padded != size:
+                    bb.note("padding %s from %d to %d bytes for block-hash-index" % (path, size, padded))
+                    os.truncate(path, padded)
+}
+
+# The squashfs block size of an adaptive bundle. Each block that the slots do
+# not hold costs one whole squashfs block over the network, so a smaller block
+# moves fewer bytes. Measured on qemux86-64 with a one-file change to a 290 MB
+# ext4 image (RAUC 1.15.2, crypt): 64 KiB blocks downloaded 9.3% of the
+# bundle. 16 KiB blocks downloaded 6.6%, but they made the bundle 4.7% larger
+# and a full install sent 10 times more requests. RAUC's documentation uses
+# 64k as its example (advanced.rst, "Adaptive Updates"). Empty: mksquashfs's
+# default (128 KiB).
+ATC_BUNDLE_SQUASHFS_BLOCK ?= "${@'64k' if d.getVar('ATC_BUNDLE_ADAPTIVE') else ''}"
+BUNDLE_ARGS += "${@'--mksquashfs-args=\"-b %s\"' % d.getVar('ATC_BUNDLE_SQUASHFS_BLOCK') if d.getVar('ATC_BUNDLE_SQUASHFS_BLOCK') else ''}"
 
 # Must equal `compatible=` in recipes-core/rauc/files/system.conf. RAUC refuses
 # a bundle whose compatible string differs. scripts/check-atc-ab-layout.sh
@@ -33,6 +82,23 @@ ATC_OS_VERSION ?= ""
 RAUC_BUNDLE_VERSION = "${ATC_OS_VERSION}"
 
 python () {
+    fmt = d.getVar('ATC_BUNDLE_FORMAT')
+    if fmt not in ('verity', 'crypt'):
+        raise bb.parse.SkipRecipe(
+            "ATC_BUNDLE_FORMAT is '%s'. It must be verity or crypt; the image "
+            "refuses plain bundles." % fmt)
+    if fmt == 'crypt':
+        cert = d.getVar('ATC_RAUC_ENCRYPTION_CERT_FILE') or ''
+        if not cert.startswith('/'):
+            raise bb.parse.SkipRecipe(
+                "ATC_BUNDLE_FORMAT = \"crypt\" needs "
+                "ATC_RAUC_ENCRYPTION_CERT_FILE, the absolute path of the device "
+                "cert to encrypt to. It is '%s'." % cert)
+        d.appendVarFlag('do_bundle', 'file-checksums', ' %s:False' % cert)
+    adaptive = d.getVar('ATC_BUNDLE_ADAPTIVE')
+    if adaptive:
+        for slot in (d.getVar('RAUC_BUNDLE_SLOTS') or '').split():
+            d.setVarFlag('RAUC_SLOT_%s' % slot, 'adaptive', adaptive)
     if not d.getVar('ATC_OS_VERSION'):
         raise bb.parse.SkipRecipe(
             "ATC_OS_VERSION is empty. The bundle names the OS version its slot "
@@ -56,6 +122,20 @@ RAUC_SLOT_rootfs[fstype] = "ext4"
 RAUC_SLOT_rootfs[hooks] = "post-install"
 
 RAUC_BUNDLE_HOOKS[file] = "atc-bundle-hook"
+
+# A crypt bundle: meta-rauc's do_bundle signs it, with the payload key in the
+# signed manifest. `rauc encrypt` then encrypts that manifest to the device
+# cert, so the payload key leaves the build only in encrypted form. RAUC
+# checks the signature against the keyring before it encrypts.
+do_bundle:append() {
+    if [ "${ATC_BUNDLE_FORMAT}" = crypt ]; then
+        ${STAGING_BINDIR_NATIVE}/rauc encrypt \
+            --to="${ATC_RAUC_ENCRYPTION_CERT_FILE}" \
+            --keyring="${RAUC_KEYRING_FILE}" \
+            ${B}/bundle.raucb ${B}/bundle-encrypted.raucb
+        mv ${B}/bundle-encrypted.raucb ${B}/bundle.raucb
+    fi
+}
 
 # The nvbootctrl backend: the bundle also carries the UEFI capsule that
 # tegra-uefi-capsules builds from the same BSP as the slot image. An extra file
