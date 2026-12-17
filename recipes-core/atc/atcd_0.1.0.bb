@@ -64,11 +64,13 @@ ATCD_TRACK = "nightly"
 ATCD_VERSION = "0.2.6-rc.202611300801.g39daa7cc7a6c"
 
 # The layer's own files for the device-side install: the units, the store
-# seed, the tmpfiles entry, the hook user's stop timeout and sudoers rule.
+# seed, the tmpfiles entry, the hook user's stop timeout and sudoers rule,
+# and the udev rule that lets atcd read the slot partitions.
 ATCD_LAYER_FILES = "file://atcd.service file://atcd-store-seed.service \
     file://atcd-store-seed file://atcd.conf \
     file://atcd-hook-subids file://atcd-hook-subids.service \
-    file://atcd-hook-user-stop-timeout.conf file://atc-shell.sudoers"
+    file://atcd-hook-user-stop-timeout.conf file://atc-shell.sudoers \
+    file://61-atc-slots.rules"
 
 inherit useradd systemd
 
@@ -87,7 +89,9 @@ ATC_HOOKS_SUBID_BASE ?= "1879048192"
 ATC_HOOKS_SUBID_COUNT = "65536"
 
 USERADD_PACKAGES = "${PN}-service"
-GROUPADD_PARAM:${PN}-service = "--system -g ${ATC_GID} atc"
+# atc-slots may read the RAUC slot partitions (files/61-atc-slots.rules).
+# Only device nodes carry it, so its id need not be fixed.
+GROUPADD_PARAM:${PN}-service = "--system atc-slots; --system -g ${ATC_GID} atc"
 # One user per line, so scripts/check-atc-ab-layout.sh can read each.
 USERADD_PARAM:${PN}-service = "\
     --system -u ${ATC_UID} -g atc --home-dir /var/atc --no-create-home --shell /usr/sbin/nologin atc; \
@@ -462,6 +466,11 @@ readelf reports '${actual_machine}', expected '${ATCD_EXPECTED_ELF_MACHINE}'."
     install -m 0644 ${WORKDIR}/atcd-hook-user-stop-timeout.conf \
         ${D}${systemd_system_unitdir}/user@${ATC_HOOKS_UID}.service.d/zz-atc-hook-user-stop-timeout.conf
 
+    # Group atc-slots may read the slot partitions, and atcd.service adds
+    # it. Root keeps write access.
+    install -d ${D}${nonarch_base_libdir}/udev/rules.d
+    install -m 0644 ${WORKDIR}/61-atc-slots.rules ${D}${nonarch_base_libdir}/udev/rules.d/
+
     # Members of group atc may run a shell as atc-hooks, for `atc` hook
     # commands over ssh. The directory belongs to sudo, mode 0750. The
     # package holds the rule file only (see FILES below).
@@ -515,7 +524,8 @@ FILES:${PN} = "${ATCD_REMOTE_PATH}"
 # different modes ("file /etc/sudoers.d conflicts between attempted installs").
 FILES:${PN}-service = "${ATCD_LINK_PATH} \
     ${systemd_system_unitdir} ${libexecdir}/atcd ${nonarch_libdir}/tmpfiles.d \
-    ${sysconfdir}/sudoers.d/atc-shell ${localstatedir}/lib/systemd/linger"
+    ${sysconfdir}/sudoers.d/atc-shell ${localstatedir}/lib/systemd/linger \
+    ${nonarch_base_libdir}/udev/rules.d/61-atc-slots.rules"
 
 RDEPENDS:${PN} += "${PN}-boot-confirm ${PN}-service ${PN}-podman-helpers"
 # The helpers belong to group atc, which ${PN}-service adds. The package

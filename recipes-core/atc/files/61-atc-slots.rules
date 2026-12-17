@@ -1,0 +1,14 @@
+# The RAUC slot partitions: group atc-slots may read them, and not write them.
+#
+# atcd reads the booted slot group to find the blocks of an OS bundle that the
+# device already holds (the os_update.slot_delta setting). atcd.service adds
+# the atc-slots group. Root keeps read and write, so RAUC installs as before.
+#
+# The labels are the device= partlabels of every system*.conf in
+# recipes-core/rauc/files. A label that is not on the disk matches nothing.
+# tests/atc-slots-udev_test.sh fails when a system*.conf names a label that is
+# not here.
+#
+# The rule runs after 60-persistent-storage.rules, which sets
+# ID_PART_ENTRY_NAME, and after 50-udev-default.rules, which sets group disk.
+SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", ENV{ID_PART_ENTRY_NAME}=="atcroota|atcrootb|APP|APP_b|A_kernel|B_kernel|A_kernel-dtb|B_kernel-dtb", GROUP="atc-slots", MODE="0640"
