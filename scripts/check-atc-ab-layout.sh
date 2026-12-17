@@ -456,8 +456,8 @@ grep -qx "LINK=\"\$STORE/${store_link#/var/atc/}\"" "$ATCD_FILES/atcd-store-seed
 grep -qx 'd /var/atc 0750 atc atc -' "$ATCD_FILES/atcd.conf" ||
   fail "atcd.conf does not make /var/atc 0750 atc:atc; atc-hooks cannot traverse the store"
 # Fixed ids, from the atcd-service package, so both slots agree on the store's
-# owners.
-grep -qE '^GROUPADD_PARAM:\$\{PN\}-service = "--system -g \$\{ATC_GID\} atc"$' "$ATCD_RECIPE" ||
+# owners. Other groups may come before atc; atc is the last entry.
+grep -qE '^GROUPADD_PARAM:\$\{PN\}-service = "([^"]*; )?--system -g \$\{ATC_GID\} atc"$' "$ATCD_RECIPE" ||
   fail "the atcd recipe does not create group atc with the fixed ATC_GID"
 grep -qE -- '--system -u \$\{ATC_UID\} -g atc .* atc; ' "$ATCD_RECIPE" ||
   fail "the atcd recipe does not create user atc with the fixed ATC_UID"
