@@ -84,6 +84,11 @@ $REL_UNIT:SupplementaryGroups=systemd-journal" ] || {
     echo "the recipe does not add group atc-slots"
     return 1
   }
+  # bitbake uses the last assignment.
+  [ "$(grep -c GROUPADD_PARAM <<<"$recipe")" = 1 ] || {
+    echo "the recipe has more than one GROUPADD_PARAM line"
+    return 1
+  }
   grep -qE 'install -m 0644 \$\{WORKDIR\}/61-atc-slots\.rules ' <<<"$recipe" || {
     echo "the recipe does not install 61-atc-slots.rules"
     return 1
@@ -115,6 +120,11 @@ $REL_UNIT:SupplementaryGroups=systemd-journal" ] || {
   esac
   [ -n "$unit_files" ] || {
     echo "the package atcd-service does not hold systemd_system_unitdir, or another package names it"
+    return 1
+  }
+  # shellcheck disable=SC2016 # bitbake text to match
+  [[ "$(grep -E '^FILES.*61-atc-slots\.rules' <<<"$recipe" || true)" == 'FILES:${PN}-service = "'*' ${nonarch_base_libdir}/udev/rules.d/61-atc-slots.rules"' ]] || {
+    echo "the package atcd-service does not hold 61-atc-slots.rules"
     return 1
   }
   return 0
@@ -197,6 +207,12 @@ mutate "a package that ships only the units is caught" "$REL_RECIPE" \
 # shellcheck disable=SC2016 # literal bitbake variables in a sed expression
 mutate "a drop-in in another package is caught" "$REL_RECIPE" \
   's#^FILES:${PN}-boot-confirm = "#&${systemd_system_unitdir}/*.d #' "or another package names it"
+# shellcheck disable=SC2016 # literal bitbake variables in a sed expression
+mutate "a package without the rule is caught" "$REL_RECIPE" \
+  's#^    ${nonarch_base_libdir}/udev/rules.d/61-atc-slots.rules"$#    "#' "does not hold 61-atc-slots.rules"
+# shellcheck disable=SC2016 # literal bitbake variables in a sed expression
+mutate "a second GROUPADD_PARAM is caught" "$REL_RECIPE" \
+  '$a GROUPADD_PARAM:${PN}-service = "--system -g ${ATC_GID} atc"' "more than one GROUPADD_PARAM"
 
 if [ "$failures" -gt 0 ]; then
   echo "atc-slots-udev_test: $failures failure(s)" >&2

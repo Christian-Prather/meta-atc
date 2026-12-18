@@ -621,13 +621,15 @@ self_test_guest_commands() {
 }
 
 # The proof must still run its checks of the OS slot delta. Nothing else in the
-# self-test fails when a call goes.
+# self-test fails when a check goes. Each entry is a function and one whole line
+# of it, as bash prints it.
 self_test_slot_delta_checks() {
   local check
   # shellcheck disable=SC2016 # the text of a call
-  for check in 'assert_artifacts check_uncompressed "$info" ||' \
-    'prove_factory_boot must "test -b /dev/nbd0"' 'prove_factory_boot prove_slot_group'; do
-    grep -qF -- "${check#* }" <<< "$(declare -f "${check%% *}")" ||
+  for check in 'assert_artifacts check_uncompressed "$info" || die "the bundle is compressed: $info";' \
+    'prove_factory_boot must "test -b /dev/nbd0";' 'prove_factory_boot prove_slot_group' \
+    'prove_slot_group expect_out "[[:space:]]$gid([[:space:]]|\$)";'; do
+    grep -qxF -- "    ${check#* }" <<< "$(declare -f "${check%% *}")" ||
       die "self-test: ${check%% *} does not run: ${check#* }"
   done
 }
