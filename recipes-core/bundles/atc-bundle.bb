@@ -58,13 +58,14 @@ python () {
 }
 
 # A full download needs two times the bundle size plus 1 GiB free in the store:
-# atcd downloads the bundle and then copies it for the install. After an update
-# the store also keeps that bundle. So the store must hold three times the size
-# plus 1 GiB. A device with a bundle that does not fit cannot update. Both
-# layouts of this layer make the store partition 4 GiB, and ATC_TEGRA_UDA_SIZE in
-# the build configuration can make it larger on a Jetson. The file system can
-# use about 90% of it. A warning and not an error: the size of the store belongs
-# to the product's layout.
+# atcd downloads the bundle and then copies it for the install. An atcd from
+# December 2, 2026 or later can also keep the bundle of an earlier update. So the
+# store must hold three times the size plus 1 GiB. A device with a bundle that
+# does not fit cannot update. Both layouts of this layer make the store
+# partition 4 GiB. ATC_TEGRA_UDA_SIZE in the build configuration is the minimum
+# size of the store on an NVMe layout of a Jetson. The file system can use about
+# 90% of it. A warning and not an error: the size of the store belongs to the
+# product's layout.
 python atc_bundle_store_check() {
     import os
     store = int(d.getVar('ATC_TEGRA_UDA_SIZE') or 4294967296)
@@ -73,10 +74,10 @@ python atc_bundle_store_check() {
     if d.getVar('ATC_OS_SLOT_DELTA') == '1':
         advice += " Or set ATC_OS_SLOT_DELTA = \"0\" to compress the bundle."
     if 3 * size + 1073741824 > store * 9 // 10:
-        bb.warn("The bundle has %d MiB. /var/atc keeps one earlier bundle, and a "
+        bb.warn("The bundle has %d MiB. /var/atc can keep one earlier bundle, and a "
                 "full download needs two times the size plus 1 GiB. A store "
                 "partition of %d MiB does not have that. A device with such a "
-                "store refuses the update. %s"
+                "store can refuse the update. %s"
                 % (size // 1048576, store // 1048576, advice))
 }
 do_bundle[postfuncs] += "atc_bundle_store_check"

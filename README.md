@@ -462,11 +462,12 @@ Know these limits:
   bundle size plus 1 GiB free in the store, about 1.9 GB for the test bundle.
   With less, atcd refuses the update.
 - **A bundle above about 0.9 GiB does not fit** in the 4 GiB store partition of
-  this layer. After an update the store keeps that bundle, so the next full
-  download needs the space of three bundles plus 1 GiB. The build of
-  `atc-bundle` gives a warning above that size. Set `ATC_OS_SLOT_DELTA = "0"`
-  for such an image, or make the store larger. On a Jetson,
-  `ATC_TEGRA_UDA_SIZE` in `local.conf` is the size of the store in bytes.
+  this layer. An atcd from December 2, 2026 or later can keep the bundle of an
+  earlier update. The next full download then needs the space of three bundles
+  plus 1 GiB. The build of `atc-bundle` gives a warning above that size. Set
+  `ATC_OS_SLOT_DELTA = "0"` for such an image, or make the store larger. On a
+  Jetson, `ATC_TEGRA_UDA_SIZE` in `local.conf` is the minimum size of the store
+  on an NVMe layout, in bytes.
 - **An `/etc` overlay that persists across OS updates** can hold an `/etc/group`
   from before the group `atc-slots`. `atcd-hook-subids.service` adds the group
   at boot, before atcd starts.
