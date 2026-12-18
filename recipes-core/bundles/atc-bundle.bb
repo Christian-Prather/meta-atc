@@ -18,7 +18,9 @@ RAUC_BUNDLE_FORMAT = "verity"
 
 # No compression: a compressed bundle shares no blocks with the slots of a
 # device. See ATC_OS_SLOT_DELTA in conf/distro/include/atc.inc. The value goes
-# first, so that a product can append its own --mksquashfs-args.
+# first, so that a product can append its own --mksquashfs-args. RAUC uses the
+# last one only. So a product value must have these options too, or the bundle
+# is compressed again.
 BUNDLE_ARGS:prepend = "${@'--mksquashfs-args=\"-noI -noD -noF -noX\" ' if d.getVar('ATC_OS_SLOT_DELTA') == '1' else ''}"
 
 # Must equal `compatible=` in recipes-core/rauc/files/system.conf. RAUC refuses
@@ -54,6 +56,26 @@ python () {
             "\"0\" from the build configuration"
             % (d.getVar('USE_REDUNDANT_FLASH_LAYOUT') or ''))
 }
+
+# A full download needs two times the bundle size plus 1 GiB free in the store:
+# atcd downloads the bundle and then copies it for the install. A device with a
+# bundle that does not fit cannot update. Both layouts of this layer make the
+# store partition 4 GiB, and ATC_TEGRA_UDA_SIZE can make it larger on a Jetson.
+# The file system can use about 90% of it. A warning and not an error: the size
+# of the store belongs to the product's layout.
+python atc_bundle_store_check() {
+    import os
+    store = int(d.getVar('ATC_TEGRA_UDA_SIZE') or 4294967296)
+    size = os.path.getsize(os.path.join(d.getVar('B'), 'bundle.raucb'))
+    if 2 * size + 1073741824 > store * 9 // 10:
+        bb.warn("The bundle has %d MiB. A full download needs two times that "
+                "size plus 1 GiB in /var/atc, and a store partition of %d MiB "
+                "does not have it. Devices refuse this update. Make the image "
+                "smaller, make the store larger, or set ATC_OS_SLOT_DELTA = "
+                "\"0\" to compress the bundle."
+                % (size // 1048576, store // 1048576))
+}
+do_bundle[postfuncs] += "atc_bundle_store_check"
 
 RAUC_BUNDLE_SLOTS = "rootfs"
 RAUC_SLOT_rootfs = "atc-image-slot"
