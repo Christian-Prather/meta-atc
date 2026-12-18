@@ -53,6 +53,8 @@ run "Tegra capsule tool" bash "$ROOT/tests/atc-tegra-capsule_test.sh" \
   "$ROOT/recipes-core/bundles/files/atc-bundle-hook"
 run "atc-os pre-install" bash "$ROOT/tests/atc-os-pre-install_test.sh" \
   "$ROOT/recipes-core/atc-os/files/atc-os-pre-install"
+run "atc-os slot delta" bash "$ROOT/tests/atc-os-slot-delta_test.sh" \
+  "$ROOT/recipes-core/atc-os/files/atc-os-slot-delta"
 run "GRUB trial predicate" bash "$ROOT/tests/atc-slot-trial-grub_test.sh" \
   "$ROOT/recipes-core/atc-os/files/atc-slot-trial-grub"
 run "trial deadline" bash "$ROOT/tests/atc-os-trial-deadline_test.sh" \

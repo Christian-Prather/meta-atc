@@ -16,6 +16,7 @@
 #   recipes-core/images/atc-image-ab.bb             what reaches the ESP
 #   recipes-core/images/atc-image-slot.bb           the slot image
 #   classes/atc-rauc-child-slots.bbclass            the child-slot opt-in
+#   recipes-core/atc-os/atc-os_1.0.bb               the slot delta default
 #
 # The opt-in ATC_RAUC_CHILD_SLOTS adds a second Tegra system.conf, an fstab
 # variant, a RAUC drop-in and two bundle slots. The last section checks that
@@ -326,6 +327,46 @@ grep -qF 'file://10-atc-store.conf' "$OS_RECIPE" ||
   fail "atc-os does not fetch the atcd store drop-in"
 grep -qxF '    install -m 0644 ${WORKDIR}/10-atc-store.conf ${D}${systemd_system_unitdir}/atcd.service.d/' "$OS_RECIPE" ||
   fail "atc-os does not install the atcd store drop-in in atcd.service.d"
+
+# The slot delta default: a script that a drop-in runs before each start of
+# atcd. The recipe installs both in one block, with ATC_OS_SLOT_DELTA = "1"
+# alone.
+delta_block="$(sed -n '/^    if \[ "${ATC_OS_SLOT_DELTA}" = "1" \]; then$/,/^    fi$/p' "$OS_RECIPE")"
+delta_conf="$(sed -n 's|^        install -m 0644 ${WORKDIR}/\([^ /]*\) ${D}${systemd_system_unitdir}/atcd.service.d/$|\1|p' <<< "$delta_block")"
+grep -qxF '        install -m 0755 ${WORKDIR}/atc-os-slot-delta ${D}${libexecdir}/atc-os/' <<< "$delta_block" ||
+  fail "atc-os does not install atc-os-slot-delta with ATC_OS_SLOT_DELTA = \"1\""
+[ "$(grep -c 'install .*slot-delta' "$OS_RECIPE")" = 2 ] ||
+  fail "atc-os installs a slot delta file outside the ATC_OS_SLOT_DELTA block"
+if [ -z "$delta_conf" ]; then
+  fail "atc-os does not install the slot delta drop-in in atcd.service.d with ATC_OS_SLOT_DELTA = \"1\""
+elif [ ! -f "$OS_DIR/$delta_conf" ]; then
+  fail "atc-os installs the slot delta drop-in $delta_conf, which does not exist"
+else
+  # systemd sorts drop-ins by name. Bootstrap can write atc-boot-guard.conf, and
+  # its empty ExecStartPre= clears each command before it.
+  [ "$(printf '%s\n' atc-boot-guard.conf "$delta_conf" | LC_ALL=C sort | tail -n 1)" = "$delta_conf" ] ||
+    fail "the slot delta drop-in $delta_conf sorts before atc-boot-guard.conf, which clears it"
+  delta_pre="$(SYSTEM_CONF="$OS_DIR/$delta_conf" conf_value Service ExecStartPre)"
+  [ "${delta_pre#-}" = /usr/libexec/atc-os/atc-os-slot-delta ] ||
+    fail "the slot delta drop-in does not run /usr/libexec/atc-os/atc-os-slot-delta in [Service]"
+  [ "${delta_pre#-}" != "$delta_pre" ] ||
+    fail "the slot delta drop-in has no '-' prefix, so a failed script stops atcd"
+  # An empty ExecStartPre=, a User= or a TimeoutStartSec= would break the unit.
+  [ "$(code "$OS_DIR/$delta_conf")" = "[Service]
+ExecStartPre=$delta_pre" ] ||
+    fail "the slot delta drop-in holds more than its one ExecStartPre line in [Service]"
+fi
+# The test of the script sets both paths, so it cannot see a wrong default. With
+# one, the script changes nothing and exits 0.
+grep -qF '"${ATCD_BIN:-/usr/local/bin/atcd}"' "$OS_DIR/atc-os-slot-delta" ||
+  fail "atc-os-slot-delta does not run /usr/local/bin/atcd by default"
+grep -qF '"${ATCD_STORE_ROOT:-/var/atc}"' "$OS_DIR/atc-os-slot-delta" ||
+  fail "atc-os-slot-delta does not use the store /var/atc by default"
+for f in atc-os-slot-delta zz-atc-slot-delta.conf; do
+  grep -qxF "    file://$f \\" "$OS_RECIPE" || fail "atc-os does not fetch $f"
+done
+grep -qx 'RDEPENDS:${PN} = "rauc coreutils"' "$OS_RECIPE" ||
+  fail "atc-os does not require coreutils, which has the timeout that atc-os-slot-delta runs"
 
 # RAUC's GRUB backend reads and writes the grubenv on the ESP, and the ESP
 # mount is nofail on that backend. Without this drop-in, rauc.service starts

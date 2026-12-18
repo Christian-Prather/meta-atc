@@ -57,6 +57,8 @@ PATH_REL="recipes-core/atc-os/files/atc-os-reboot.path"
 REBOOT_REL="recipes-core/atc-os/files/atc-os-reboot.service"
 WATCHDOG_REL="recipes-core/atc-os/files/10-atc-watchdog.conf"
 STORE_DROPIN_REL="recipes-core/atc-os/files/10-atc-store.conf"
+DELTA_REL="recipes-core/atc-os/files/atc-os-slot-delta"
+DELTA_DROPIN_REL="recipes-core/atc-os/files/zz-atc-slot-delta.conf"
 BOOT_DROPIN_REL="recipes-core/atc-os/files/10-atc-boot.conf"
 KERNEL_REL="recipes-kernel/linux/linux-yocto-atc.inc"
 WDT_CFG_REL="recipes-kernel/linux/files/atc-watchdog.cfg"
@@ -87,7 +89,7 @@ ALL_REL=("$WKS_REL" "$CFG_REL" "$RECIPE_REL" "$GRUB_APPEND_REL" "$CONF_REL"
   "$ATCD_RECIPE_REL" "$ATCD_UNIT_REL" "$SEED_UNIT_REL" "$SEED_REL" "$TMPFILES_REL"
   "$CHILD_CONF_REL" "$CHILD_CLASS_REL" "$UDA_REL" "$RAUC_DATA_DROPIN_REL"
   "$RAUC_DATA_TMPFILES_REL" "$TEGRA_KERNEL_REL" "$TEGRA_KERNEL_BBAPPEND_REL"
-  "$STREAM_CFG_REL")
+  "$STREAM_CFG_REL" "$DELTA_REL" "$DELTA_DROPIN_REL")
 
 make_fixture() {
   local root="$1" rel
@@ -366,6 +368,54 @@ mutate "an inverted bundle condition is caught" "$BUNDLE_REL" \
   "/^BUNDLE_ARGS:prepend = /s/== '1'/!= '1'/" "does not build an uncompressed bundle"
 mutate "a second BUNDLE_ARGS line is caught" "$BUNDLE_REL" \
   '$a BUNDLE_ARGS:forcevariable = ""' "does not build an uncompressed bundle"
+
+# The slot delta default in the image.
+mutate "an inverted slot delta condition is caught" "$OS_RECIPE_REL" \
+  's/"${ATC_OS_SLOT_DELTA}" = "1"/"${ATC_OS_SLOT_DELTA}" != "1"/' \
+  'does not install atc-os-slot-delta with ATC_OS_SLOT_DELTA = "1"'
+mutate "a recipe without the slot delta script is caught" "$OS_RECIPE_REL" \
+  '/install -m 0755 ${WORKDIR}\/atc-os-slot-delta /d' \
+  'does not install atc-os-slot-delta with ATC_OS_SLOT_DELTA = "1"'
+mutate "a slot delta drop-in on every build is caught" "$OS_RECIPE_REL" \
+  '/^do_install() {$/a\    install -m 0644 ${WORKDIR}/zz-atc-slot-delta.conf ${D}${systemd_system_unitdir}/atcd.service.d/' \
+  "installs a slot delta file outside the ATC_OS_SLOT_DELTA block"
+mutate "a slot delta drop-in in /etc is caught" "$OS_RECIPE_REL" \
+  '/zz-atc-slot-delta.conf ${D}/s/${systemd_system_unitdir}/${sysconfdir}\/systemd\/system/' \
+  "does not install the slot delta drop-in in atcd.service.d"
+mutate "a slot delta drop-in that does not exist is caught" "$OS_RECIPE_REL" \
+  's/zz-atc-slot-delta.conf ${D}/zz-slot-delta.conf ${D}/' "which does not exist"
+mutate "a recipe that does not fetch the script is caught" "$OS_RECIPE_REL" \
+  '/file:\/\/atc-os-slot-delta /d' "does not fetch atc-os-slot-delta"
+mutate "a recipe that does not fetch the slot delta drop-in is caught" "$OS_RECIPE_REL" \
+  '/file:\/\/zz-atc-slot-delta.conf /d' "does not fetch zz-atc-slot-delta.conf"
+mutate "an atc-os without coreutils is caught" "$OS_RECIPE_REL" \
+  's/^RDEPENDS:${PN} = "rauc coreutils"$/RDEPENDS:${PN} = "rauc"/' "does not require coreutils"
+mutate "a slot delta drop-in without the prefix is caught" "$DELTA_DROPIN_REL" \
+  's/^ExecStartPre=-/ExecStartPre=/' "has no '-' prefix"
+mutate "a slot delta drop-in that runs another path is caught" "$DELTA_DROPIN_REL" \
+  's#^ExecStartPre=-/usr/libexec/#ExecStartPre=-/usr/lib/#' "does not run /usr/libexec/atc-os/atc-os-slot-delta"
+mutate "a slot delta drop-in outside [Service] is caught" "$DELTA_DROPIN_REL" \
+  's/^\[Service\]$/[Unit]/' "does not run /usr/libexec/atc-os/atc-os-slot-delta in [Service]"
+mutate "a slot delta drop-in that clears its command is caught" "$DELTA_DROPIN_REL" \
+  '$a ExecStartPre=' "holds more than its one ExecStartPre line"
+mutate "a slot delta drop-in with another user is caught" "$DELTA_DROPIN_REL" \
+  '$a User=root' "holds more than its one ExecStartPre line"
+mutate "a slot delta drop-in with a short time limit is caught" "$DELTA_DROPIN_REL" \
+  '$a TimeoutStartSec=5' "holds more than its one ExecStartPre line"
+mutate "a slot delta script with another default atcd is caught" "$DELTA_REL" \
+  's#:-/usr/local/bin/atcd}#:-/usr/bin/atcd}#' "does not run /usr/local/bin/atcd by default"
+mutate "a slot delta script with another default store is caught" "$DELTA_REL" \
+  's#:-/var/atc}#:-/var/lib/atc}#' "does not use the store /var/atc by default"
+# This one renames the file too, so only the order is wrong.
+case_n=$((case_n + 1))
+make_fixture "$tmp/case-$case_n"
+mv "$tmp/case-$case_n/$DELTA_DROPIN_REL" "$tmp/case-$case_n/${DELTA_DROPIN_REL/zz-/10-}"
+sed -i 's/zz-atc-slot-delta.conf/10-atc-slot-delta.conf/' "$tmp/case-$case_n/$OS_RECIPE_REL"
+expect fail "a slot delta drop-in that sorts before the boot guard is caught" "$tmp/case-$case_n"
+if ! grep -qF "sorts before atc-boot-guard.conf" "$tmp/err"; then
+  echo "FAIL: the gate failed, but not on the order of the slot delta drop-in" >&2
+  failures=$((failures + 1))
+fi
 
 # The runtime profile.
 mutate "a slot image without the runtime profile is caught" "$SLOT_REL" '/^require .*atc-ab-runtime\.inc$/d'
