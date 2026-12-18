@@ -351,7 +351,17 @@ else
     fail "the slot delta drop-in does not run /usr/libexec/atc-os/atc-os-slot-delta in [Service]"
   [ "${delta_pre#-}" != "$delta_pre" ] ||
     fail "the slot delta drop-in has no '-' prefix, so a failed script stops atcd"
+  # An empty ExecStartPre=, a User= or a TimeoutStartSec= would break the unit.
+  [ "$(code "$OS_DIR/$delta_conf")" = "[Service]
+ExecStartPre=$delta_pre" ] ||
+    fail "the slot delta drop-in holds more than its one ExecStartPre line in [Service]"
 fi
+# The test of the script sets both paths, so it cannot see a wrong default. With
+# one, the script changes nothing and exits 0.
+grep -qF '"${ATCD_BIN:-/usr/local/bin/atcd}"' "$OS_DIR/atc-os-slot-delta" ||
+  fail "atc-os-slot-delta does not run /usr/local/bin/atcd by default"
+grep -qF '"${ATCD_STORE_ROOT:-/var/atc}"' "$OS_DIR/atc-os-slot-delta" ||
+  fail "atc-os-slot-delta does not use the store /var/atc by default"
 for f in atc-os-slot-delta zz-atc-slot-delta.conf; do
   grep -qxF "    file://$f \\" "$OS_RECIPE" || fail "atc-os does not fetch $f"
 done

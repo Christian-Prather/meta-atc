@@ -10,7 +10,9 @@
 # runs are concurrent, because some of them wait for a real time limit.
 #
 # The answers of the fake are the answers of atcd 0.2.6 (it does not know the
-# setting) and of nightly 0.2.7-rc.202612180801 (it knows the setting).
+# setting) and of nightly 0.2.7-rc.202612180801 (it knows the setting), with one
+# exception. The text of get-error is not from atcd: that case needs an answer
+# that the script does not know.
 #
 # Usage: atc-os-slot-delta_test.sh <path-to-atc-os-slot-delta>
 # shellcheck disable=SC2016  # the sed expressions hold literal shell text
@@ -30,10 +32,11 @@ trap 'rm -rf "$tmp"' EXIT
 #   row     the stored value
 #   calls   each verb that ran
 # and these files make one verb fail:
-#   get-error    `get` fails with a locked database
+#   get-error    `get` fails with an answer that the script does not know
 #   get-hangs    `get` gives no answer for 20 s
 #   set-delay    seconds that `set` takes before it writes
 #   set-killed   `set` dies from a signal before it writes
+#   locked       another process holds the database: `get` works, `set` fails
 cat > "$tmp/atcd" << 'EOF'
 #!/bin/sh
 key=os_update.slot_delta
@@ -52,13 +55,13 @@ case "$verb" in
   get)
     [ ! -e "$store/get-hangs" ] || exec sleep 20
     if [ -e "$store/get-error" ]; then
-      echo '{"exit_code":1,"message":"ATC-E0101: SQLite: database is locked","ok":false}'
+      echo '{"exit_code":1,"message":"an answer of another atcd","ok":false}'
       exit 1
     elif [ ! -e "$store/knows" ]; then
       printf '%s\n' "{\"exit_code\":1,\"message\":\"$unknown\",\"ok\":false}"
       exit 1
     elif [ ! -e "$store/db" ]; then
-      printf '%s\n' '{"exit_code":1,"message":"the store has no settings yet","ok":false}'
+      printf '%s\n' "{\"exit_code\":1,\"message\":\"the store at $store has no settings yet: no atcd that keeps its settings in the store has started on it\",\"ok\":false}"
       exit 1
     elif [ -e "$store/row" ]; then
       echo "{\"channel\":null,\"key\":\"$key\",\"ok\":true,\"source\":\"stored\",\"value\":\"$(cat "$store/row")\"}"
@@ -70,16 +73,44 @@ case "$verb" in
     [ ! -e "$store/set-killed" ] || kill -KILL $$
     [ ! -e "$store/set-delay" ] || sleep "$(cat "$store/set-delay")"
     if [ ! -e "$store/knows" ]; then
-      echo "error: $unknown" >&2
+      echo 'error: ATC-E0532: unknown device setting "os_update.slot_delta". Run `atcd settings ls` for the keys' >&2
+      exit 1
+    fi
+    if [ -e "$store/locked" ]; then
+      echo "error: open store at $store: ATC-E0101: SQLite: database is locked: database is locked: Error code 5: database is locked" >&2
       exit 1
     fi
     : > "$store/db"
     echo true > "$store/row"
+    echo "set $key for the device. It takes effect at atcd's next restart."
     ;;
-  unset) rm -f "$store/row" ;;
+  unset)
+    : > "$store/db"
+    rows=0
+    [ ! -e "$store/row" ] || rows=1
+    rm -f "$store/row"
+    echo "removed $rows row(s) for the device."
+    ;;
 esac
 EOF
 chmod +x "$tmp/atcd"
+
+# A `timeout` that writes "<verb> <limit>" to the store, and then runs the real
+# one.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/timeout" << 'EOF'
+#!/bin/sh
+case "$*" in
+  *" settings get "*) verb=get ;;
+  *" settings set "*) verb=set ;;
+  *) verb=other ;;
+esac
+echo "$verb $3" >> "$ATCD_STORE_ROOT/limits"
+exec "$REAL_TIMEOUT" "$@"
+EOF
+chmod +x "$tmp/bin/timeout"
+REAL_TIMEOUT="$(command -v timeout)"
+export REAL_TIMEOUT
 
 # Each case is a function with these two globals: $script, the script to run,
 # and $store, the store of the fake, which is new and holds an empty database.
@@ -97,12 +128,13 @@ must() { # <failure text> <command...>
 # exit 0. The text that the script logs goes to $store/log.
 run_script() {
   local status=0
-  ATCD_BIN="$tmp/atcd" ATCD_STORE_ROOT="$store" sh "$script" > "$store/log" 2>&1 || status=$?
+  PATH="$tmp/bin:$PATH" ATCD_BIN="$tmp/atcd" ATCD_STORE_ROOT="$store" sh "$script" > "$store/log" 2>&1 || status=$?
   must "the script exits $status, not 0" [ "$status" = 0 ]
 }
 
 row_is() { [ "$(cat "$store/row" 2> /dev/null || echo none)" = "$1" ]; }
 logs() { grep -qE -- "$1" "$store/log"; }
+limit_of() { sed -n "s/^$1 //p" "$store/limits"; }
 never_called() { ! grep -qx -- "$1" "$store/calls"; }
 
 case_no_row() {
@@ -148,7 +180,7 @@ case_other_error() {
   must "an answer that the script does not know makes a change" never_called set
   must "an answer that the script does not know makes a change" never_called unset
   must "an answer that the script does not know is not in the log" \
-    logs 'no change; get exited 1: .*database is locked'
+    logs 'no change; get exited 1: .*an answer of another atcd'
 }
 # GNU and BusyBox timeout exit 137 after a KILL, and uutils exits 124. A `get`
 # that runs to its end exits 0.
@@ -166,6 +198,28 @@ case_killed_set_log() {
   : > "$store/set-killed"
   run_script
   must "the log of a killed set has no exit code" logs 'set exited [1-9][0-9]*:'
+}
+case_locked_set() {
+  : > "$store/locked"
+  run_script
+  must "a set on a locked store left a row" row_is none
+  must "the log of a set on a locked store does not have the answer of atcd" \
+    logs 'set exited 1: error: open store at .*database is locked'
+  rm "$store/locked"
+  run_script
+  must "the start after a locked store does not write true" row_is true
+}
+# A slow device needs time for the read. 10 s is the limit that the README names.
+case_get_limit() {
+  run_script
+  must "the limit of get is below 10 s" [ "$(limit_of get)" -ge 10 ]
+}
+# systemd stops an ExecStartPre after 90 s and then does not start atcd, also
+# with the "-" prefix. One command runs both verbs.
+case_total_limit() {
+  run_script
+  must "the limits of get and set are not below the 90 s of systemd" \
+    [ "$(($(limit_of get) + $(limit_of set)))" -lt 90 ]
 }
 
 # $1 the script, $2 the case. Print the failure text, and exit 1 on a failure.
@@ -259,6 +313,21 @@ check killed_set_log "the log of a killed set has its exit code"
 mutate killed_set_log "a log line without the exit code" \
   "the log of a killed set has no exit code" \
   's/\$verb exited \$?:/$verb exited:/'
+
+check locked_set "a locked store gets no row, and the next start writes true"
+mutate locked_set "a script that does not log the answer of atcd" \
+  "the log of a set on a locked store does not have the answer of atcd" \
+  's/ 2>&1$//'
+
+check get_limit "get has at least 10 s"
+mutate get_limit "a limit of 1 s on get" \
+  "the limit of get is below 10 s" \
+  's/atcd 10 --json/atcd 1 --json/'
+
+check total_limit "get and set end before the 90 s of systemd"
+mutate total_limit "a limit of 80 s on set" \
+  "the limits of get and set are not below the 90 s of systemd" \
+  's/atcd 60 settings/atcd 80 settings/'
 
 failures=0
 for n in "${!pids[@]}"; do

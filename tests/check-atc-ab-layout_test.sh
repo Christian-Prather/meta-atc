@@ -394,6 +394,18 @@ mutate "a slot delta drop-in without the prefix is caught" "$DELTA_DROPIN_REL" \
   's/^ExecStartPre=-/ExecStartPre=/' "has no '-' prefix"
 mutate "a slot delta drop-in that runs another path is caught" "$DELTA_DROPIN_REL" \
   's#^ExecStartPre=-/usr/libexec/#ExecStartPre=-/usr/lib/#' "does not run /usr/libexec/atc-os/atc-os-slot-delta"
+mutate "a slot delta drop-in outside [Service] is caught" "$DELTA_DROPIN_REL" \
+  's/^\[Service\]$/[Unit]/' "does not run /usr/libexec/atc-os/atc-os-slot-delta in [Service]"
+mutate "a slot delta drop-in that clears its command is caught" "$DELTA_DROPIN_REL" \
+  '$a ExecStartPre=' "holds more than its one ExecStartPre line"
+mutate "a slot delta drop-in with another user is caught" "$DELTA_DROPIN_REL" \
+  '$a User=root' "holds more than its one ExecStartPre line"
+mutate "a slot delta drop-in with a short time limit is caught" "$DELTA_DROPIN_REL" \
+  '$a TimeoutStartSec=5' "holds more than its one ExecStartPre line"
+mutate "a slot delta script with another default atcd is caught" "$DELTA_REL" \
+  's#:-/usr/local/bin/atcd}#:-/usr/bin/atcd}#' "does not run /usr/local/bin/atcd by default"
+mutate "a slot delta script with another default store is caught" "$DELTA_REL" \
+  's#:-/var/atc}#:-/var/lib/atc}#' "does not use the store /var/atc by default"
 # This one renames the file too, so only the order is wrong.
 case_n=$((case_n + 1))
 make_fixture "$tmp/case-$case_n"
