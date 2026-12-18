@@ -389,7 +389,7 @@ whole-disk image written to a running device erases its store and its identity.
 | `ATC_SLOT_KIB` | `1048576` | the size limit of one rootfs slot, in KiB |
 | `ATC_TEST_RECIPES` | empty | `1` lets the fault bundles and images under `recipes-test/` build. They are signed with `RAUC_KEY_FILE` and do not boot, so set it only with test keys |
 | `ATC_TEGRA_REDUNDANT` | `1` | `0` selects meta-tegra's single-rootfs layout. The A/B targets are then skipped |
-| `ATC_OS_SLOT_DELTA` | `1` | `1` builds an uncompressed `atc-bundle`, which the OS slot delta needs. Any other value builds a compressed bundle. See "Streamed OS updates and the slot delta" |
+| `ATC_OS_SLOT_DELTA` | `1` | `1` turns on the OS slot delta: an uncompressed `atc-bundle`, and an A/B image that turns on the setting of atcd. Any other value builds a compressed bundle, and an image that leaves the setting alone. See "Streamed OS updates and the slot delta" |
 | `ATCD_NETRC_DIR` | empty | a directory with a `.netrc` file for the atcd download. See "Fetch credential" |
 | `ATC_RAUC_CHILD_SLOTS` | empty | `1` adds kernel and dtb child slots and keeps the RAUC status on `UDA`, on a Jetson only. A lab layout. See "Child slots and a shared RAUC status (lab)" |
 
@@ -422,36 +422,71 @@ the bundle have the parts that this needs:
 - atcd has the group `atc-slots`, which can read the slot partitions and cannot
   write them. The group comes from a drop-in in `/usr/lib`, so it also applies
   to the `atcd.service` that `atc bootstrap` writes in `/etc`. A service with
-  another name does not get the group, and each update is then a full download.
+  another name gets neither the group nor the setting below, and each update is
+  then a full download.
 - `atc-bundle` is uncompressed. A compressed bundle shares no blocks with the
   slots.
 
-The slot delta is a setting of atcd, `os_update.slot_delta`, and it is off by
-default. This layer does not turn it on. The setting needs atcd
-`0.2.7-rc.202612180801.gf6978cf4e3e9` or a later nightly, or stable 0.3.0 or
-later. The atcd that this layer pins is older and does not know it. An image
-does not replace the atcd in the store, so update atcd on the device first. To
-turn the setting on, run this on the device:
+The slot delta is a setting of atcd, `os_update.slot_delta`. Its default in atcd
+is `false`. The A/B image sets it to `true` before atcd starts, when the store
+has no value for it. No step on the device is necessary. If an operator sets
+`false`, it stays `false` across a reboot and an OS update.
 
-```sh
-sudo -u atc /usr/local/bin/atcd settings set os_update.slot_delta=true
-sudo systemctl restart atcd
-```
+### Versions
 
-To turn it off again, run this on the device. `ATC_OS_SLOT_DELTA = "0"` in a
-later build does not change the setting:
+Both of these must be nightly `0.2.7-rc.202612180801.gf6978cf4e3e9` or later, or
+stable 0.3.0 or later:
 
-```sh
-sudo -u atc /usr/local/bin/atcd settings unset os_update.slot_delta
-sudo systemctl restart atcd
-```
+- **The atcd in the store of the device.** An older atcd does not know the
+  setting, and the image then leaves the setting without a value. An image does
+  not replace the atcd in the store. Update atcd as usual. Its next start turns
+  the slot delta on. The order of the atcd update and the OS update does not
+  matter.
+- **The `atc` that you run `atc bootstrap` with.** An older `atc` installs an
+  older atcd, which refuses the settings of a device that has this one.
+  Bootstrap then stops.
 
-Know these limits:
+The atcd that this layer pins is older and does not know the setting. Until the
+pin changes, a new device also needs an atcd update first.
 
-- **An older atcd does not start while the setting has a value.** Run the
-  `unset` command above before you go back to an older atcd.
+### Turn it off
+
+- **In the build:** set `ATC_OS_SLOT_DELTA = "0"`. You get the smaller,
+  compressed bundle, and an image that does not set the value. A device that
+  already has `true` keeps it.
+- **On a device:** set `false`. Do not use `unset`, because the next start then
+  sets `true` again.
+
+  ```sh
+  sudo -u atc /usr/local/bin/atcd settings set os_update.slot_delta=false
+  sudo systemctl restart atcd
+  ```
+
+### Limits
+
 - **The first update is a full download.** A device that takes this image as an
-  OS update does so on its old kernel, which can have no NBD.
+  OS update does so on its old kernel, which can have no NBD. The slot delta
+  starts with the next update.
+- **The value can be one start late.** If the store is locked, or the write takes
+  more than 60 s, atcd starts without the value. The log of `atcd.service` has a
+  line from `atc-os-slot-delta`, and the next start writes the value.
+- **An older atcd does not start while the setting has a value.** When atcd goes
+  back to an older version, the image removes the value before that atcd starts.
+  This also removes a `false`, so set `false` again after the next atcd update.
+- **An older image does not remove the value.** An image built with
+  `ATC_OS_SLOT_DELTA = "0"` does not remove it either. If an older atcd does not
+  start on such an image, run this on the device:
+
+  ```sh
+  sudo -u atc /usr/local/bin/atcd settings unset os_update.slot_delta
+  sudo systemctl restart atcd
+  ```
+
+- **After a failed stream, atcd 0.2.6 can refuse OS updates.** atcd records a
+  stream that failed three times as `stream_failed`, and 0.2.6 does not know that
+  cause. If atcd goes back to 0.2.6 while this is the newest OS update on the
+  device, 0.2.6 starts but refuses each OS update. To repair it, update atcd
+  again to a version from the list above.
 - **The bundle is larger.** One test bundle had 413 MB, and 162 MB with
   compression. So each bundle uses about 250 MB more on the server. Until the
   slot delta is on, each device also downloads the larger bundle in full, and a
@@ -471,9 +506,6 @@ Know these limits:
 - **An `/etc` overlay that persists across OS updates** can hold an `/etc/group`
   from before the group `atc-slots`. `atcd-hook-subids.service` adds the group
   at boot, before atcd starts.
-
-If you do not use the slot delta, set `ATC_OS_SLOT_DELTA = "0"` to get the
-smaller, compressed bundle.
 
 ## Child slots and a shared RAUC status (lab)
 
