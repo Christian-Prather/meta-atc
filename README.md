@@ -441,8 +441,9 @@ stable 0.3.0 or later:
 - **The atcd in the store of the device.** An older atcd does not know the
   setting, and the image then leaves the setting without a value. An image does
   not replace the atcd in the store. Update atcd as usual. Its next start turns
-  the slot delta on. The order of the atcd update and the OS update does not
-  matter.
+  the slot delta on. Update atcd before you release a bundle with `stream #true`,
+  because an older atcd refuses that release. The setting itself works in either
+  order.
 - **The `atc` that you run `atc bootstrap` with.** An older `atc` installs an
   older atcd, which refuses the settings of a device that has this one.
   Bootstrap then stops.
@@ -466,8 +467,12 @@ pin changes, a new device also needs an atcd update first.
 ### Limits
 
 - **The first update is a full download.** A device that takes this image as an
-  OS update does so on its old kernel, which can have no NBD. The slot delta
-  starts with the next update.
+  OS update does so on its old kernel, which can have no NBD. The old image also
+  does not set the value, so atcd does not try a delta. The slot delta starts
+  with the next update.
+- **After a rollback of the OS, the next update can be a full download.** The
+  value stays `true`, but the older image can have no NBD or no group
+  `atc-slots`.
 - **The value can be one start late.** If the store is locked, or the write takes
   more than 60 s, atcd starts without the value. The log of `atcd.service` has a
   line from `atc-os-slot-delta`, and the next start writes the value.
@@ -486,8 +491,11 @@ pin changes, a new device also needs an atcd update first.
 
   ```sh
   sudo -u atc /usr/local/bin/atcd settings unset os_update.slot_delta
+  sudo systemctl reset-failed atcd
   sudo systemctl restart atcd
   ```
+
+  An older image can have a start limit. `reset-failed` clears it.
 
 - **After a failed stream, atcd 0.2.6 can refuse OS updates.** atcd records a
   stream that failed three times as `stream_failed`, and 0.2.6 does not know that
