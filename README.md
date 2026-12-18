@@ -505,12 +505,15 @@ pin changes, a new device also needs an atcd update first.
 - **The slot delta uses memory.** While atcd prepares a delta, it holds the data
   of the running slot in memory, up to half of `MemAvailable`. If the data does
   not fit, the update is a full download. On a board that stays low on memory,
-  each update is then a full download of the larger bundle. Set
+  each update is then a full download, and the larger bundle has no benefit. Set
   `ATC_OS_SLOT_DELTA = "0"` for such a board.
 - **The bundle is larger.** One test bundle had 413 MB, and 162 MB with
-  compression. So each bundle uses about 250 MB more on the server. Until the
-  slot delta is on, each device also downloads the larger bundle in full, and a
-  push sends all of it.
+  compression. The server stores the bundle uncompressed, and a zstd copy of it.
+  The network cost is near that of a compressed bundle: atcd 0.2.3 or later
+  downloads the copy, and a push compresses what it sends. On an Orin Nano, the
+  full download of a 374 MB bundle took 141 MB. Two updates with the slot delta
+  took 14 MB and 5 MB. The main cost is space on the device, as the next two
+  items say.
 - **A full download needs space on the device.** That is the first update, each
   update until the slot delta is on, and each update where the delta fails. atcd
   downloads the bundle and makes a copy for the install. It needs two times the
