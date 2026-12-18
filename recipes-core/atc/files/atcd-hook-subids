@@ -64,6 +64,8 @@ done
 # in login.defs). Only device nodes carry the group, so two slots can have
 # different gids. Each write goes to a new file, which then replaces
 # /etc/group: a power cut leaves the old file or the new one, and not a part.
+# Only the visible file counts. A group that the same overlay hides can have the
+# gid that this takes.
 add_slot_group() {
   group="$root/etc/group"
   grep -q '^atc-slots:' "$group" 2> /dev/null && return 0
@@ -95,12 +97,19 @@ add_slot_group() {
     return 1
   fi
   echo "atcd-hook-subids: added the group atc-slots ($gid) to $group"
-  # udev read its rules before the group was there, and ignored GROUP= in
-  # 61-atc-slots.rules. Load the rules again, and apply them to the
-  # partitions. If this fails, atcd cannot read the slots until the next boot, and
-  # it downloads whole bundles. Not at rootfs time: the postinst gives a root.
+  # udev read its rules before the group was there, and ignored the line of
+  # 61-atc-slots.rules. It reads them again only when the set of rule files
+  # changed, so write a new file with a comment. Its name is its own: a copy of
+  # 61-atc-slots.rules here would hide the rule of the image. /run is empty after
+  # a reboot. Then apply the rules to the partitions.
+  #
+  # If this fails, atcd cannot read the slots until the next boot, and it
+  # downloads whole bundles. Not at rootfs time: the postinst gives a root.
   if [ "$#" -eq 0 ]; then
-    { udevadm control --reload --timeout=10 &&
+    rules="$root/run/udev/rules.d"
+    { mkdir -p "$rules" &&
+      echo "# atcd-hook-subids added the group atc-slots" > "$rules/61-atc-slots-reload.rules" &&
+      udevadm control --reload --timeout=10 &&
       udevadm trigger --action=change --subsystem-match=block --property-match=DEVTYPE=partition; } ||
       echo "atcd-hook-subids: atcd cannot read the slot partitions until the next boot" >&2
   fi

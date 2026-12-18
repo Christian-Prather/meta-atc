@@ -147,10 +147,27 @@ fi
 
 # 9. The group atc-slots. check_group <script> prints the first problem and
 #    returns 1, or returns 0. Stubs for udevadm, sync and mv log their calls.
+#    The udevadm stub reloads as udevd does: only when the path, inode, time or
+#    size of a rule file that is not empty changed. The first directory that has
+#    a file name hides that name in the others.
 mkdir "$tmp/stub"
 cat > "$tmp/stub/udevadm" << 'EOF'
 #!/bin/sh
 echo "udevadm $*" >> "$STUB_LOG"
+if [ "$1" = control ]; then
+  seen=" "
+  for f in "$STUB_ROOT"/etc/udev/rules.d/*.rules "$STUB_ROOT"/run/udev/rules.d/*.rules \
+    "$STUB_ROOT"/usr/lib/udev/rules.d/*.rules; do
+    case "$seen" in *" ${f##*/} "*) continue ;; esac
+    seen="$seen${f##*/} "
+    [ ! -s "$f" ] || stat -c '%n %i %y %s' "$f"
+  done > "$STUB_LOG.rules"
+  if cmp -s "$STUB_LOG.rules" "$STUB_LOG.loaded"; then
+    echo "reload: nothing changed" >> "$STUB_LOG"
+  else
+    mv "$STUB_LOG.rules" "$STUB_LOG.loaded"
+  fi
+fi
 exit "${UDEVADM_EXIT:-0}"
 EOF
 cat > "$tmp/stub/sync" << 'EOF'
@@ -159,6 +176,7 @@ echo "sync $(tail -n 1 "$1")" >> "$STUB_LOG"
 EOF
 cat > "$tmp/stub/mv" << 'EOF'
 #!/bin/sh
+case "$*" in *"$STUB_LOG"*) exec /bin/mv "$@" ;; esac
 echo "mv" >> "$STUB_LOG"
 [ -z "${MV_FAILS:-}" ] || exit 1
 exec /bin/mv "$@"
@@ -169,7 +187,9 @@ chmod +x "$tmp"/stub/*
 group_root() {
   r="$tmp/group"
   rm -rf "$r"
-  mkdir -p "$r/etc"
+  mkdir -p "$r/etc" "$r/run/udev" "$r/usr/lib/udev/rules.d"
+  echo 'the rule of the image' > "$r/usr/lib/udev/rules.d/61-atc-slots.rules"
+  stat -c '%n %i %y %s' "$r/usr/lib/udev/rules.d/61-atc-slots.rules" > "$tmp/stub.log.loaded"
   printf '%s\n' "$line" > "$r/etc/subuid"
   printf '%s\n' "$line" > "$r/etc/subgid"
   printf 'root:x:0:\natc-slots-old:x:999:\nlast:x:5:atc' > "$r/etc/group"
@@ -185,17 +205,17 @@ run_group() {
   local s="$1"
   shift
   set +e
-  STUB_LOG="$tmp/stub.log" PATH="$tmp/stub:$PATH" sh "$s" "$@" > "$tmp/out" 2> "$tmp/err"
+  STUB_LOG="$tmp/stub.log" STUB_ROOT="$tmp/group" PATH="$tmp/stub:$PATH" sh "$s" "$@" > "$tmp/out" 2> "$tmp/err"
   status=$?
   set -e
 }
 
 # shellcheck disable=SC2015 # the part after each || ends in return 1
 check_group() {
-  local src="$1" boot="$tmp/boot-script" want gid
+  local src="$1" boot="$tmp/boot-script" want="$tmp/group.want" gid
   # With no argument the root is /, so this copy has the test root in its place.
   sed "s#^root=.*#root=\"$tmp/group\"#" "$src" > "$boot"
-  want="$(cat <(printf 'root:x:0:\natc-slots-old:x:999:\nlast:x:5:atc\n') <(echo 'atc-slots:x:997:'))"
+  printf 'root:x:0:\natc-slots-old:x:999:\nlast:x:5:atc\natc-slots:x:997:\n' > "$want"
 
   group_root
   # What a power cut in an earlier run left.
@@ -205,7 +225,7 @@ check_group() {
     echo "a missing group: exit $status, $(cat "$tmp/err")"
     return 1
   }
-  [ "$(cat "$r/etc/group")" = "$want" ] || {
+  cmp -s "$r/etc/group" "$want" || {
     echo "wrong group file: $(cat "$r/etc/group")"
     return 1
   }
@@ -224,10 +244,15 @@ udevadm trigger --action=change --subsystem-match=block --property-match=DEVTYPE
     echo "wrong order of the steps: $(tr '\n' ';' < "$tmp/stub.log")"
     return 1
   }
+  # A rule file in /run hides a file of the same name in /usr/lib.
+  [ ! -e "$r/run/udev/rules.d/61-atc-slots.rules" ] || {
+    echo "a file in /run hides the rule of the image"
+    return 1
+  }
 
   : > "$tmp/stub.log"
   run_group "$boot"
-  [ "$status" -eq 0 ] && [ "$(cat "$r/etc/group")" = "$want" ] && [ ! -s "$tmp/stub.log" ] || {
+  [ "$status" -eq 0 ] && cmp -s "$r/etc/group" "$want" && [ ! -s "$tmp/stub.log" ] || {
     echo "a second run changes something"
     return 1
   }
@@ -240,8 +265,17 @@ udevadm trigger --action=change --subsystem-match=block --property-match=DEVTYPE
   }
 
   group_root
+  rmdir "$r/run/udev"
+  : > "$r/run/udev"
+  run_group "$boot"
+  [ "$status" -eq 0 ] && grep -q 'until the next boot' "$tmp/err" && grep -q '^atc-slots:' "$r/etc/group" || {
+    echo "a /run that takes no rule file: exit $status, $(cat "$tmp/err")"
+    return 1
+  }
+
+  group_root
   run_group "$src" "$r"
-  [ "$status" -eq 0 ] && ! grep -q udevadm "$tmp/stub.log" || {
+  [ "$status" -eq 0 ] && ! grep -q udevadm "$tmp/stub.log" && [ ! -e "$r/run/udev/rules.d" ] || {
     echo "the postinst calls udevadm"
     return 1
   }
@@ -304,6 +338,11 @@ mutant "a primary gid of a user" '/cut -d: -f4 /d' "wrong group file"
   mutant "a partial file that stays" '/^    rm -f "$new"/d' "a failed rename"
   mutant "a new file with another mode" 's/cp -p "$group" "$new"/cat "$group" > "$new"/' "the mode of /etc/group changed"
   mutant "a postinst that calls udevadm" 's/if \[ "$#" -eq 0 \]/if true/' "the postinst calls udevadm"
+  mutant "a group line with no newline" "s/%s:\\\\n' \"\$sep\"/%s:' \"\$sep\"/" "wrong group file"
+  mutant "a reload with the same rule files" '/> "$rules\/61-atc-slots-reload.rules" &&$/d' "reload: nothing changed"
+  mutant "an empty new rule file" 's/^      echo "# atcd-hook-subids added .*" >/      : >/' "reload: nothing changed"
+  mutant "a file that hides the rule of the image" 's/61-atc-slots-reload\.rules/61-atc-slots.rules/' \
+    "hides the rule of the image"
   mutant "a gid outside the system range" 's/"$gid" -lt 101/"$gid" -lt 1/' "no free gid"
 }
 mutant "no new udev rules" '/udevadm control/s/udevadm control.*&&/true \&\&/' "wrong order of the steps"
