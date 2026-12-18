@@ -60,6 +60,9 @@ STORE_DROPIN_REL="recipes-core/atc-os/files/10-atc-store.conf"
 BOOT_DROPIN_REL="recipes-core/atc-os/files/10-atc-boot.conf"
 KERNEL_REL="recipes-kernel/linux/linux-yocto-atc.inc"
 WDT_CFG_REL="recipes-kernel/linux/files/atc-watchdog.cfg"
+TEGRA_KERNEL_REL="dynamic-layers/tegra/recipes-kernel/linux/linux-jammy-nvidia-tegra-atc.inc"
+TEGRA_KERNEL_BBAPPEND_REL="dynamic-layers/tegra/recipes-kernel/linux/linux-jammy-nvidia-tegra_%.bbappend"
+STREAM_CFG_REL="dynamic-layers/tegra/recipes-kernel/linux/files/atc-rauc-stream.cfg"
 ATC_CONF_REL="conf/distro/include/atc.inc"
 ATCD_RECIPE_REL="recipes-core/atc/atcd_0.1.0.bb"
 ATCD_UNIT_REL="recipes-core/atc/files/atcd.service"
@@ -83,7 +86,8 @@ ALL_REL=("$WKS_REL" "$CFG_REL" "$RECIPE_REL" "$GRUB_APPEND_REL" "$CONF_REL"
   "$BOOT_DROPIN_REL" "$RAUC_VERSION_REL" "$RAUC_NATIVE_REL" "$RAUC_SDK_REL"
   "$ATCD_RECIPE_REL" "$ATCD_UNIT_REL" "$SEED_UNIT_REL" "$SEED_REL" "$TMPFILES_REL"
   "$CHILD_CONF_REL" "$CHILD_CLASS_REL" "$UDA_REL" "$RAUC_DATA_DROPIN_REL"
-  "$RAUC_DATA_TMPFILES_REL")
+  "$RAUC_DATA_TMPFILES_REL" "$TEGRA_KERNEL_REL" "$TEGRA_KERNEL_BBAPPEND_REL"
+  "$STREAM_CFG_REL")
 
 make_fixture() {
   local root="$1" rel
@@ -318,6 +322,21 @@ mutate "an atcd drop-in the recipe never fetches is caught" "$OS_RECIPE_REL" '/f
 mutate "a watchdog drop-in at another timeout is caught" "$WATCHDOG_REL" 's/^RuntimeWatchdogSec=30s$/RuntimeWatchdogSec=0/'
 mutate "a watchdog driver left out of the kernel is caught" "$WDT_CFG_REL" 's/^CONFIG_I6300ESB_WDT=y$/# CONFIG_I6300ESB_WDT is not set/'
 mutate "a fragment the kernel never applies is caught" "$KERNEL_REL" 's/^SRC_URI:append:qemux86-64 = /SRC_URI:append:qemuarm64 = /'
+
+# RAUC streaming: the RAUC features, and NBD in the Jetson kernel.
+mutate "a RAUC without streaming is caught" "$RAUC_APPEND_REL" \
+  's/^PACKAGECONFIG:append = " network streaming"$/PACKAGECONFIG:append = " network"/' \
+  "does not build RAUC with network and streaming"
+mutate "a Jetson kernel with NBD as a module is caught" "$STREAM_CFG_REL" \
+  's/^CONFIG_BLK_DEV_NBD=y$/CONFIG_BLK_DEV_NBD=m/' "does not build NBD into the Jetson kernel"
+mutate "a Jetson kernel without the stream fragment is caught" "$TEGRA_KERNEL_REL" \
+  '/^SRC_URI:append = /d' "the Jetson kernel does not apply atc-rauc-stream.cfg"
+mutate "a Jetson kernel that reads another fragment directory is caught" "$TEGRA_KERNEL_REL" \
+  's|^FILESEXTRAPATHS:prepend := "${THISDIR}/files:"$|FILESEXTRAPATHS:prepend := "${THISDIR}/linux:"|' \
+  "does not look for atc-rauc-stream.cfg in its files directory"
+mutate "a Jetson kernel append on another feature is caught" "$TEGRA_KERNEL_BBAPPEND_REL" \
+  "s/'atc', 'linux-jammy/'rauc', 'linux-jammy/" \
+  "does not require linux-jammy-nvidia-tegra-atc.inc with the atc feature"
 
 # The runtime profile.
 mutate "a slot image without the runtime profile is caught" "$SLOT_REL" '/^require .*atc-ab-runtime\.inc$/d'

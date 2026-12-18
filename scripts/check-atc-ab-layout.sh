@@ -65,6 +65,10 @@ RUNTIME="$L/recipes-core/images/atc-ab-runtime.inc"
 OS_DIR="$L/recipes-core/atc-os/files"
 KERNEL_APPEND="$L/recipes-kernel/linux/linux-yocto-atc.inc"
 WATCHDOG_CFG="$L/recipes-kernel/linux/files/atc-watchdog.cfg"
+TEGRA_KERNEL_DIR="$L/dynamic-layers/tegra/recipes-kernel/linux"
+TEGRA_KERNEL_APPEND="$TEGRA_KERNEL_DIR/linux-jammy-nvidia-tegra-atc.inc"
+TEGRA_KERNEL_BBAPPEND="$TEGRA_KERNEL_DIR/linux-jammy-nvidia-tegra_%.bbappend"
+STREAM_CFG="$TEGRA_KERNEL_DIR/files/atc-rauc-stream.cfg"
 IMAGE="$L/recipes-core/images/atc-image-ab.bb"
 SLOT_IMAGE="$L/recipes-core/images/atc-image-slot.bb"
 ATC_CONF="$L/conf/distro/include/atc.inc"
@@ -156,7 +160,8 @@ for f in "$WKS" "$GRUB_CFG" "$RECIPE" "$GRUB_APPEND" "$SYSTEM_CONF" "$TEGRA_CONF
   "$OS_DIR/10-atc-store.conf" "$OS_DIR/10-atc-boot.conf" "$KERNEL_APPEND" "$WATCHDOG_CFG" "$ATC_CONF" "$HOOK" \
   "$ATCD_RECIPE" "$ATCD_FILES/atcd.service" "$ATCD_FILES/atcd-store-seed.service" \
   "$ATCD_FILES/atcd-store-seed" "$ATCD_FILES/atcd.conf" "$CHILD_CONF" "$CHILD_CLASS" \
-  "$UDA_RECIPE" "$OS_DIR/10-atc-rauc-data.conf" "$OS_DIR/atc-rauc-data.conf"; do
+  "$UDA_RECIPE" "$OS_DIR/10-atc-rauc-data.conf" "$OS_DIR/atc-rauc-data.conf" \
+  "$TEGRA_KERNEL_APPEND" "$TEGRA_KERNEL_BBAPPEND" "$STREAM_CFG"; do
   if [ ! -f "$f" ]; then
     echo "FAIL: missing $f" >&2
     exit 1
@@ -339,6 +344,21 @@ grep -qx 'CONFIG_I6300ESB_WDT=y' "$WATCHDOG_CFG" ||
   fail "the kernel fragment does not build the i6300esb driver in"
 grep -qx 'SRC_URI:append:qemux86-64 = " file://atc-watchdog.cfg"' "$KERNEL_APPEND" ||
   fail "the kernel bbappend does not apply the watchdog fragment on qemux86-64"
+
+# RAUC streaming. RAUC reads a bundle URL through an NBD device. Without one of
+# these parts the image still builds, and every OS update is a full download.
+# meta-rauc builds NBD into the qemu kernel. The Jetson kernel needs the
+# fragment of this layer.
+grep -qx 'PACKAGECONFIG:append = " network streaming"' "$RAUC_APPEND" ||
+  fail "rauc-atc.inc does not build RAUC with network and streaming"
+grep -qx 'CONFIG_BLK_DEV_NBD=y' "$STREAM_CFG" ||
+  fail "atc-rauc-stream.cfg does not build NBD into the Jetson kernel"
+grep -qx 'SRC_URI:append = " file://atc-rauc-stream.cfg"' "$TEGRA_KERNEL_APPEND" ||
+  fail "the Jetson kernel does not apply atc-rauc-stream.cfg"
+grep -qxF 'FILESEXTRAPATHS:prepend := "${THISDIR}/files:"' "$TEGRA_KERNEL_APPEND" ||
+  fail "the Jetson kernel does not look for atc-rauc-stream.cfg in its files directory"
+grep -qxF "require \${@bb.utils.contains('DISTRO_FEATURES', 'atc', 'linux-jammy-nvidia-tegra-atc.inc', '', d)}" "$TEGRA_KERNEL_BBAPPEND" ||
+  fail "$(basename "$TEGRA_KERNEL_BBAPPEND") does not require linux-jammy-nvidia-tegra-atc.inc with the atc feature"
 
 # The layer owns the RAUC version: atcd drives RAUC, and rauc-native signs
 # the bundles that the device's RAUC reads.
