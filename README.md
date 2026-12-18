@@ -44,7 +44,8 @@ With the feature, each machine gets these changes to other layers' recipes:
 |---|---|---|---|
 | `grub-efi` | `echo`, `reboot` and `regexp` built in | none | none |
 | `linux-yocto` | the i6300esb watchdog driver built in | none | not built |
-| `rauc` | version `ATC_RAUC_VERSION`, the atc D-Bus policy, no `rauc-mark-good` | the same | the same |
+| `linux-jammy-nvidia-tegra` | not built | not built | NBD built in |
+| `rauc` | version `ATC_RAUC_VERSION`, `network` and `streaming`, the atc D-Bus policy, no `rauc-mark-good` | the same | the same |
 | `rauc-native`, `nativesdk-rauc` | version `ATC_RAUC_VERSION` | the same | the same |
 | `rauc-conf` | the GRUB `system.conf` and the keyring | the GRUB `system.conf` and the keyring | the nvbootctrl `system.conf` and the keyring |
 | meta-tegra BSP | none | none | the redundant flash layout, one boot per trial, a 4 GiB `UDA`, `panic=5`, and the flash tools under qemu on an arm64 build host |
@@ -388,11 +389,70 @@ whole-disk image written to a running device erases its store and its identity.
 | `ATC_SLOT_KIB` | `1048576` | the size limit of one rootfs slot, in KiB |
 | `ATC_TEST_RECIPES` | empty | `1` lets the fault bundles and images under `recipes-test/` build. They are signed with `RAUC_KEY_FILE` and do not boot, so set it only with test keys |
 | `ATC_TEGRA_REDUNDANT` | `1` | `0` selects meta-tegra's single-rootfs layout. The A/B targets are then skipped |
+| `ATC_OS_SLOT_DELTA` | `1` | `1` builds an uncompressed `atc-bundle`, which the OS slot delta needs. Any other value builds a compressed bundle. See "Streamed OS updates and the slot delta" |
 | `ATCD_NETRC_DIR` | empty | a directory with a `.netrc` file for the atcd download. See "Fetch credential" |
 | `ATC_RAUC_CHILD_SLOTS` | empty | `1` adds kernel and dtb child slots and keeps the RAUC status on `UDA`, on a Jetson only. A lab layout. See "Child slots and a shared RAUC status (lab)" |
 
 Set them in `local.conf`, or in `conf/auto.conf` when a script writes
 `local.conf`.
+
+## Streamed OS updates and the slot delta
+
+To stream an OS update, set `stream #true` on the OS artifact in the `atc.kdl`
+of the release. The default is off. Without it, each device downloads the whole
+bundle:
+
+```kdl
+os rootfs {
+    source "build/<bundle>.raucb"
+    stream #true
+}
+```
+
+Publish the release to the server. A push to a device never streams: it sends
+the whole bundle. Each atcd of the channel must know this field. Upgrade an
+older atcd first, or it refuses the release.
+
+With the slot delta, atcd also finds the blocks of the new bundle that the slots
+of the device already hold. It downloads the other blocks only. The A/B image
+and the bundle have the parts that this needs:
+
+- RAUC has `network` and `streaming`, and the kernel has NBD. RAUC reads a
+  bundle URL through an NBD device.
+- atcd has the group `atc-slots`, which can read the slot partitions and cannot
+  write them. The group comes from a drop-in in `/usr/lib`, so it also applies
+  to the `atcd.service` that `atc bootstrap` writes in `/etc`.
+- `atc-bundle` is uncompressed. A compressed bundle shares no blocks with the
+  slots.
+
+The slot delta is a setting of atcd, `os_update.slot_delta`, and it is off by
+default. This layer does not turn it on. The setting needs atcd
+`0.2.7-rc.202612180801.gf6978cf4e3e9` or a later nightly, or stable 0.3.0 or
+later. The atcd that this layer pins is older and does not know it. An image
+does not replace the atcd in the store, so update atcd on the device first. To
+turn the setting on, run this on the device:
+
+```sh
+sudo -u atc /usr/local/bin/atcd settings set os_update.slot_delta=true
+sudo systemctl restart atcd
+```
+
+Know these limits:
+
+- **An older atcd does not start while the setting has a value.** Before you go
+  back to an older atcd, run
+  `sudo -u atc /usr/local/bin/atcd settings unset os_update.slot_delta`.
+- **The first update is a full download.** A device that takes this image as an
+  OS update does so on its old kernel, which can have no NBD.
+- **The bundle is larger.** One test bundle had 413 MB, and 162 MB with
+  compression. Each bundle uses that much more storage on the server.
+- **A failed delta needs space on the device.** atcd then downloads the whole
+  bundle and makes a copy for the install. That needs two times the bundle size
+  plus 1 GiB on the store partition, about 1.9 GB for the test bundle. The
+  layer makes that partition 4 GiB, so the rest of the store can use about 2 GB.
+
+If you do not use the slot delta, set `ATC_OS_SLOT_DELTA = "0"` to get the
+smaller, compressed bundle.
 
 ## Child slots and a shared RAUC status (lab)
 
