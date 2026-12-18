@@ -2,7 +2,8 @@ SUMMARY = "The root-side units of the atc OS update tier"
 DESCRIPTION = "The reboot that atcd requests through a file in the store, the \
 15-minute trial deadline, and the systemd watchdog drop-in. atcd runs as user \
 atc and drives RAUC over D-Bus; these units are the parts that need root and \
-that must work when atcd does not run."
+that must work when atcd does not run. Also the drop-in that turns on the OS \
+slot delta of atcd."
 HOMEPAGE = "https://github.com/Christian-Prather/meta-atc"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda2f7b4f302"
@@ -16,6 +17,8 @@ SRC_URI = " \
     file://atc-os-trial-deadline.timer \
     file://10-atc-watchdog.conf \
     file://10-atc-store.conf \
+    file://atc-os-slot-delta \
+    file://zz-atc-slot-delta.conf \
     "
 
 S = "${WORKDIR}"
@@ -54,6 +57,12 @@ do_install() {
     # never meets it, and an update replaces it with the image.
     install -d ${D}${systemd_system_unitdir}/atcd.service.d
     install -m 0644 ${WORKDIR}/10-atc-store.conf ${D}${systemd_system_unitdir}/atcd.service.d/
+
+    # Turn on the OS slot delta of atcd (conf/distro/include/atc.inc).
+    if [ "${ATC_OS_SLOT_DELTA}" = "1" ]; then
+        install -m 0755 ${WORKDIR}/atc-os-slot-delta ${D}${libexecdir}/atc-os/
+        install -m 0644 ${WORKDIR}/zz-atc-slot-delta.conf ${D}${systemd_system_unitdir}/atcd.service.d/
+    fi
 }
 
 # The systemd class packages the units SYSTEMD_SERVICE names, not the services
@@ -65,8 +74,9 @@ FILES:${PN} += " \
     "
 
 # The trial deadline reads `rauc status`. On the GRUB backend, atc-slot-trial
-# reads the boot environment with grub-editenv.
-RDEPENDS:${PN} = "rauc"
+# reads the boot environment with grub-editenv. atc-os-slot-delta needs timeout,
+# which poky's busybox does not build.
+RDEPENDS:${PN} = "rauc coreutils"
 RDEPENDS:${PN}:append:atc-slot-grub = " grub-editenv"
 # On the nvbootctrl backend, atc-nvbootctrl ships atc-slot-trial.
 RDEPENDS:${PN}:append:atc-slot-nvbootctrl = " atc-nvbootctrl"
