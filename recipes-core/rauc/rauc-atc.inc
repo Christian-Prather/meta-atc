@@ -1,6 +1,14 @@
 # Build only the RAUC version that atc.inc pins.
 require rauc-version-atc.inc
 
+# Streaming: RAUC reads a bundle from an HTTP URL through an NBD device, with
+# HTTP range requests (libcurl, from `network`), and reads only the blocks it
+# needs. atcd installs an OS update that way, from a loopback URL it serves.
+# meta-rauc's default PACKAGECONFIG has both, and this line keeps them on
+# when a distro sets its own list. Without them, atcd falls back to the full
+# download. The kernel half is recipes-kernel/linux/files/atc-rauc-stream.cfg.
+PACKAGECONFIG:append = " network streaming"
+
 # Replace RAUC's stock D-Bus policy with the atc one.
 #
 # The stock policy allows every local user to call RAUC, which means any user

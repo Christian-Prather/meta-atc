@@ -11,6 +11,8 @@
 # path RAUC reads, /etc/rauc/system.conf. With ATC_RAUC_CHILD_SLOTS = "1",
 # system-nvbootctrl-child-slots.conf replaces it (see below).
 #
+# `crypt` bundles are an opt-in: see ATC_RAUC_ENCRYPTION_KEY_FILE below.
+#
 # The keyring is NOT in this layer. scripts/check-meta-atc-recipe.sh fails
 # on any *.pem, *.key or *.crt in this layer. local.conf names it with an
 # absolute path. Test keys live on the builder's /cache. The production PKI is
@@ -49,6 +51,35 @@ python () {
             "/cache/atc-rauc-keys/ca.cert.pem." % (keyring or ''))
 }
 
+# The device key of a `crypt` bundle. Both empty: the image accepts `verity`
+# bundles only, as system.conf says. Both set, as absolute paths: the image
+# also accepts `crypt` bundles. The key and the cert go to /etc/rauc, and
+# system.conf gets `bundle-formats=verity crypt` and an [encryption] section
+# that names them. atc-bundle.bb encrypts a crypt bundle to the same cert.
+#
+# The key is in the rootfs, so every device of this image shares it, and every
+# slot image and bundle of this image carries it. That is the "shared key"
+# workflow of the RAUC documentation. scripts/rauc-test-keys.sh writes a TEST
+# pair to /cache/atc-rauc-keys/encryption.{key,cert}.pem. A product supplies
+# its own pair.
+ATC_RAUC_ENCRYPTION_KEY_FILE ??= ""
+ATC_RAUC_ENCRYPTION_CERT_FILE ??= ""
+
+python () {
+    key = d.getVar('ATC_RAUC_ENCRYPTION_KEY_FILE')
+    cert = d.getVar('ATC_RAUC_ENCRYPTION_CERT_FILE')
+    if not key and not cert:
+        return
+    if not (key and key.startswith('/') and cert and cert.startswith('/')):
+        raise bb.parse.SkipRecipe(
+            "ATC_RAUC_ENCRYPTION_KEY_FILE and ATC_RAUC_ENCRYPTION_CERT_FILE "
+            "must both be absolute paths, or both empty. They are '%s' and "
+            "'%s'. scripts/rauc-test-keys.sh writes a test pair to "
+            "/cache/atc-rauc-keys/encryption.{key,cert}.pem."
+            % (key or '', cert or ''))
+    d.appendVarFlag('do_install', 'file-checksums', ' %s:True %s:True' % (key, cert))
+}
+
 # A new keyring at the same path must rebuild this package, not come back
 # stale from sstate.
 do_install[file-checksums] += "${RAUC_KEYRING_FILE}:True"
@@ -57,6 +88,20 @@ do_install() {
     install -d ${D}${sysconfdir}/rauc
     install -m 0644 ${WORKDIR}/${ATC_RAUC_SYSTEM_CONF} ${D}${sysconfdir}/rauc/system.conf
     install -m 0644 ${RAUC_KEYRING_FILE} ${D}${sysconfdir}/rauc/keyring.pem
+
+    if [ -n "${ATC_RAUC_ENCRYPTION_KEY_FILE}" ]; then
+        install -m 0600 ${ATC_RAUC_ENCRYPTION_KEY_FILE} ${D}${sysconfdir}/rauc/encryption.key.pem
+        install -m 0644 ${ATC_RAUC_ENCRYPTION_CERT_FILE} ${D}${sysconfdir}/rauc/encryption.cert.pem
+        # Add `crypt` to the formats, never `plain`: a plain bundle over 2 GiB
+        # is the CVE-2026-34155 case.
+        sed -i 's/^bundle-formats=verity$/bundle-formats=verity crypt/' ${D}${sysconfdir}/rauc/system.conf
+        if ! grep -qx 'bundle-formats=verity crypt' ${D}${sysconfdir}/rauc/system.conf; then
+            bbfatal "system.conf has no line bundle-formats=verity to add crypt to"
+        fi
+        printf '\n[encryption]\nkey=%s\ncert=%s\n' \
+            ${sysconfdir}/rauc/encryption.key.pem ${sysconfdir}/rauc/encryption.cert.pem \
+            >> ${D}${sysconfdir}/rauc/system.conf
+    fi
 }
 
 # One compatible string per Tegra MACHINE. An Orin NX and an Orin Nano rootfs

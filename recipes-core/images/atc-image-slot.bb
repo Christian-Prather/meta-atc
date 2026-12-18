@@ -31,6 +31,12 @@ IMAGE_FSTYPES = "ext4"
 # image is the bundle's payload only. The factory flash is atc-image-ab.
 IMAGE_FSTYPES:tegra234 = "ext4"
 
+# Round the ext4 size up to 4 KiB. An adaptive bundle
+# (`adaptive=block-hash-index`) hashes the image in 4096-byte blocks, and
+# `rauc bundle` refuses an image whose size is not a multiple of 4096. The
+# default alignment is 1 KiB.
+IMAGE_ROOTFS_ALIGNMENT = "4"
+
 # The kernel lives INSIDE the slot, because GRUB reads it from the slot it
 # selected. A shared kernel on the EFI partition would leave a kernel upgrade
 # un-rollbackable while the rootfs beside it rolled back. This mirrors
