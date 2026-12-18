@@ -60,6 +60,9 @@ STORE_DROPIN_REL="recipes-core/atc-os/files/10-atc-store.conf"
 BOOT_DROPIN_REL="recipes-core/atc-os/files/10-atc-boot.conf"
 KERNEL_REL="recipes-kernel/linux/linux-yocto-atc.inc"
 WDT_CFG_REL="recipes-kernel/linux/files/atc-watchdog.cfg"
+TEGRA_KERNEL_REL="dynamic-layers/tegra/recipes-kernel/linux/linux-jammy-nvidia-tegra-atc.inc"
+TEGRA_KERNEL_BBAPPEND_REL="dynamic-layers/tegra/recipes-kernel/linux/linux-jammy-nvidia-tegra_%.bbappend"
+STREAM_CFG_REL="dynamic-layers/tegra/recipes-kernel/linux/files/atc-rauc-stream.cfg"
 ATC_CONF_REL="conf/distro/include/atc.inc"
 ATCD_RECIPE_REL="recipes-core/atc/atcd_0.1.0.bb"
 ATCD_UNIT_REL="recipes-core/atc/files/atcd.service"
@@ -83,7 +86,8 @@ ALL_REL=("$WKS_REL" "$CFG_REL" "$RECIPE_REL" "$GRUB_APPEND_REL" "$CONF_REL"
   "$BOOT_DROPIN_REL" "$RAUC_VERSION_REL" "$RAUC_NATIVE_REL" "$RAUC_SDK_REL"
   "$ATCD_RECIPE_REL" "$ATCD_UNIT_REL" "$SEED_UNIT_REL" "$SEED_REL" "$TMPFILES_REL"
   "$CHILD_CONF_REL" "$CHILD_CLASS_REL" "$UDA_REL" "$RAUC_DATA_DROPIN_REL"
-  "$RAUC_DATA_TMPFILES_REL")
+  "$RAUC_DATA_TMPFILES_REL" "$TEGRA_KERNEL_REL" "$TEGRA_KERNEL_BBAPPEND_REL"
+  "$STREAM_CFG_REL")
 
 make_fixture() {
   local root="$1" rel
@@ -180,6 +184,14 @@ mutate "a unit that does not require the seed is caught" "$ATCD_UNIT_REL" '/^Req
   "does not require atcd-store-seed"
 mutate "a unit ordered before the seed is caught" "$ATCD_UNIT_REL" 's/^After=.*/After=network.target/' \
   "before atcd-store-seed"
+mutate "a unit with a start limit is caught" "$ATCD_UNIT_REL" \
+  's/^StartLimitIntervalSec=0$/StartLimitIntervalSec=300/' "has a start limit"
+mutate "a unit with a start burst is caught" "$ATCD_UNIT_REL" \
+  '/^StartLimitIntervalSec=0$/a StartLimitBurst=10' "has a start limit"
+mutate "an indented start limit is caught" "$ATCD_UNIT_REL" \
+  '/^StartLimitIntervalSec=0$/a \  StartLimitIntervalSec=300' "has a start limit"
+mutate "a start limit in a drop-in is caught" "$STORE_DROPIN_REL" \
+  '$a StartLimitIntervalSec = 300' "has a start limit"
 mutate "a seed that runs on every boot is caught" "$SEED_UNIT_REL" '/^ConditionPathExists=/d' \
   "does not key on the done marker"
 mutate "a seed keyed on the atcd link is caught" "$SEED_UNIT_REL" \
@@ -318,6 +330,42 @@ mutate "an atcd drop-in the recipe never fetches is caught" "$OS_RECIPE_REL" '/f
 mutate "a watchdog drop-in at another timeout is caught" "$WATCHDOG_REL" 's/^RuntimeWatchdogSec=30s$/RuntimeWatchdogSec=0/'
 mutate "a watchdog driver left out of the kernel is caught" "$WDT_CFG_REL" 's/^CONFIG_I6300ESB_WDT=y$/# CONFIG_I6300ESB_WDT is not set/'
 mutate "a fragment the kernel never applies is caught" "$KERNEL_REL" 's/^SRC_URI:append:qemux86-64 = /SRC_URI:append:qemuarm64 = /'
+
+# RAUC streaming: the RAUC features, and NBD in the Jetson kernel.
+mutate "a RAUC without streaming is caught" "$RAUC_APPEND_REL" \
+  's/^PACKAGECONFIG:append = " network streaming"$/PACKAGECONFIG:append = " network"/' \
+  "does not build RAUC with network and streaming"
+mutate "a second line that removes streaming is caught" "$RAUC_APPEND_REL" \
+  '$a PACKAGECONFIG:remove = "streaming"' "does not build RAUC with network and streaming"
+mutate "a Jetson kernel with NBD as a module is caught" "$STREAM_CFG_REL" \
+  's/^CONFIG_BLK_DEV_NBD=y$/CONFIG_BLK_DEV_NBD=m/' "is not CONFIG_BLK_DEV_NBD=y alone"
+mutate "a second line that makes NBD a module is caught" "$STREAM_CFG_REL" \
+  '$a CONFIG_BLK_DEV_NBD=m' "is not CONFIG_BLK_DEV_NBD=y alone"
+mutate "a Jetson kernel without the stream fragment is caught" "$TEGRA_KERNEL_REL" \
+  '/^SRC_URI:append = /d' "is not the two lines"
+mutate "a Jetson kernel that reads another fragment directory is caught" "$TEGRA_KERNEL_REL" \
+  's|^FILESEXTRAPATHS:prepend := "${THISDIR}/files:"$|FILESEXTRAPATHS:prepend := "${THISDIR}/linux:"|' \
+  "is not the two lines"
+mutate "a second fragment for the Jetson kernel is caught" "$TEGRA_KERNEL_REL" \
+  '$a SRC_URI:append = " file://other.cfg"' "is not the two lines"
+mutate "a Jetson kernel append on another feature is caught" "$TEGRA_KERNEL_BBAPPEND_REL" \
+  "s/'atc', 'linux-jammy/'rauc', 'linux-jammy/" "is not the one line"
+mutate "a Jetson kernel append that removes the fragment is caught" "$TEGRA_KERNEL_BBAPPEND_REL" \
+  '$a SRC_URI:remove = "file://atc-rauc-stream.cfg"' "is not the one line"
+
+# The uncompressed bundle, and the setting that turns it off.
+mutate "a slot delta off by default is caught" "$ATC_CONF_REL" \
+  's/^ATC_OS_SLOT_DELTA ??= "1"$/ATC_OS_SLOT_DELTA ??= "0"/' "the one assignment of ATC_OS_SLOT_DELTA"
+mutate "a second ATC_OS_SLOT_DELTA is caught" "$ATC_CONF_REL" \
+  '$a ATC_OS_SLOT_DELTA = "0"' "the one assignment of ATC_OS_SLOT_DELTA"
+mutate "an ATC_OS_SLOT_DELTA in a recipe is caught" "$BUNDLE_REL" \
+  '$a ATC_OS_SLOT_DELTA = "0"' "the one assignment of ATC_OS_SLOT_DELTA"
+mutate "a bundle with compressed data is caught" "$BUNDLE_REL" \
+  '/^BUNDLE_ARGS:prepend = /s/ -noD//' "does not build an uncompressed bundle"
+mutate "an inverted bundle condition is caught" "$BUNDLE_REL" \
+  "/^BUNDLE_ARGS:prepend = /s/== '1'/!= '1'/" "does not build an uncompressed bundle"
+mutate "a second BUNDLE_ARGS line is caught" "$BUNDLE_REL" \
+  '$a BUNDLE_ARGS:forcevariable = ""' "does not build an uncompressed bundle"
 
 # The runtime profile.
 mutate "a slot image without the runtime profile is caught" "$SLOT_REL" '/^require .*atc-ab-runtime\.inc$/d'

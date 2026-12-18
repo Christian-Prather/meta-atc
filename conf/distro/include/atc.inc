@@ -33,6 +33,12 @@ USE_REDUNDANT_FLASH_LAYOUT_DEFAULT:tegra234 = "${ATC_TEGRA_REDUNDANT}"
 # after meta-tegra's overlays, so its RootfsRetryCountMax replaces the default.
 TEGRA_BOOTCONTROL_OVERLAYS:append:tegra234 = "${@' L4TConfiguration-AtcRootfsRetryCountMax.dtbo' if bb.utils.to_boolean(d.getVar('USE_REDUNDANT_FLASH_LAYOUT')) else ''}"
 
+# The bundle format for the OS slot delta. With "1", atc-bundle does not
+# compress the bundle. atcd can then find blocks of the new bundle in the slots
+# of the device, and it downloads the other blocks only. The bundle is larger.
+# Any other value builds a compressed bundle.
+ATC_OS_SLOT_DELTA ??= "1"
+
 # The RAUC version. atcd drives RAUC to install and confirm a slot, so this
 # layer picks the version, not meta-rauc's default. meta-rauc at the commit
 # conf/layers.pin names carries this version and a git recipe. rauc-native

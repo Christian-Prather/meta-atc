@@ -1,6 +1,12 @@
 # Build only the RAUC version that atc.inc pins.
 require rauc-version-atc.inc
 
+# RAUC can install a bundle from an HTTP URL, with range requests. meta-rauc
+# has both features as a weak default, and this line keeps them when a distro
+# sets its own list. The kernel must have NBD
+# (dynamic-layers/tegra/recipes-kernel/linux for the Jetson).
+PACKAGECONFIG:append = " network streaming"
+
 # Replace RAUC's stock D-Bus policy with the atc one.
 #
 # The stock policy allows every local user to call RAUC, which means any user

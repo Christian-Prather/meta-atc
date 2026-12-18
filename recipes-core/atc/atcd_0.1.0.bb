@@ -65,12 +65,12 @@ ATCD_VERSION = "0.2.6-rc.202611300801.g39daa7cc7a6c"
 
 # The layer's own files for the device-side install: the units, the store
 # seed, the tmpfiles entry, the hook user's stop timeout and sudoers rule,
-# and the udev rule that lets atcd read the slot partitions.
+# and the udev rule and the drop-in that let atcd read the slot partitions.
 ATCD_LAYER_FILES = "file://atcd.service file://atcd-store-seed.service \
     file://atcd-store-seed file://atcd.conf \
     file://atcd-hook-subids file://atcd-hook-subids.service \
     file://atcd-hook-user-stop-timeout.conf file://atc-shell.sudoers \
-    file://61-atc-slots.rules"
+    file://61-atc-slots.rules file://10-atc-slots.conf"
 
 inherit useradd systemd
 
@@ -466,10 +466,13 @@ readelf reports '${actual_machine}', expected '${ATCD_EXPECTED_ELF_MACHINE}'."
     install -m 0644 ${WORKDIR}/atcd-hook-user-stop-timeout.conf \
         ${D}${systemd_system_unitdir}/user@${ATC_HOOKS_UID}.service.d/zz-atc-hook-user-stop-timeout.conf
 
-    # Group atc-slots may read the slot partitions, and atcd.service adds
-    # it. Root keeps write access.
+    # Group atc-slots may read the slot partitions, and the drop-in adds it to
+    # atcd. Root keeps write access. The package that adds the group holds both
+    # files: a unit that names a missing group does not start.
     install -d ${D}${nonarch_base_libdir}/udev/rules.d
     install -m 0644 ${WORKDIR}/61-atc-slots.rules ${D}${nonarch_base_libdir}/udev/rules.d/
+    install -d ${D}${systemd_system_unitdir}/atcd.service.d
+    install -m 0644 ${WORKDIR}/10-atc-slots.conf ${D}${systemd_system_unitdir}/atcd.service.d/
 
     # Members of group atc may run a shell as atc-hooks, for `atc` hook
     # commands over ssh. The directory belongs to sudo, mode 0750. The

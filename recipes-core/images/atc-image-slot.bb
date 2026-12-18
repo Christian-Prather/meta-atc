@@ -21,9 +21,10 @@ destroy the store, the device identity, and the slot that is currently running."
 # Exactly one output type, ext4, which is the slot type in system.conf.
 #
 # `=` and not `+=` on purpose: the distro default (tar.bz2) and any local.conf
-# setting would otherwise ride along. The image no longer has to be
-# uncompressed: the bundle compresses it, and RAUC's verity check covers every
-# block the device reads from the bundle.
+# setting would otherwise ride along. Keep the image uncompressed. The OS slot
+# delta compares its blocks with the slots of the device (ATC_OS_SLOT_DELTA in
+# conf/distro/include/atc.inc). RAUC's verity check covers every block the
+# device reads from the bundle.
 IMAGE_FSTYPES = "ext4"
 
 # The same on tegra234. atc-tegra.inc, which atc-image.bb requires, sets the

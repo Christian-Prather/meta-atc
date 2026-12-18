@@ -1,8 +1,9 @@
 # The RAUC slot partitions: group atc-slots may read them, and not write them.
 #
 # atcd reads the booted slot group to find the blocks of an OS bundle that the
-# device already holds (the os_update.slot_delta setting). atcd.service adds
-# the atc-slots group. Root keeps read and write, so RAUC installs as before.
+# device already holds (the os_update.slot_delta setting). 10-atc-slots.conf
+# adds the atc-slots group to atcd. Root keeps read and write, so RAUC installs
+# as before.
 #
 # The labels are the device= partlabels of every system*.conf in
 # recipes-core/rauc/files. A label that is not on the disk matches nothing.

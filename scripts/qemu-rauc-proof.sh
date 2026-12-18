@@ -240,6 +240,20 @@ check_two_versions() {
   echo "ok: slot image of $v2: sha256 $d2"
 }
 
+# The bundle's squashfs must hold its inodes, data and fragments uncompressed.
+# $1 is the text of `unsquashfs -s`. A compressed bundle shares no blocks with
+# the slots of a device. To see this check fail, set ATC_OS_SLOT_DELTA = "0" in
+# the build directory's conf/auto.conf, which this script does not write.
+check_uncompressed() {
+  local part
+  for part in 'Inodes are' 'Data is' 'Fragments are'; do
+    grep -qx "$part uncompressed" <<< "$1" || {
+      echo "FAIL: unsquashfs does not report '$part uncompressed'" >&2
+      return 1
+    }
+  done
+}
+
 # ── The proof sequence ───────────────────────────────────────────────────────
 
 prove_dbus_policy() {
@@ -252,6 +266,37 @@ prove_dbus_policy() {
   must "su -s /bin/sh atc -c 'rauc status --output-format=shell'"
   expect_out "^RAUC_SYSTEM_COMPATIBLE='?$COMPATIBLE'?\$"
   echo "ok: RAUC answers user atc"
+}
+
+# The unit of the image names the journal group only, as the unit that
+# `atc bootstrap` writes in /etc does. A copy of it in /etc hides the one in
+# /usr/lib, so only the drop-in 10-atc-slots.conf can give atcd the slot group.
+prove_slot_group() {
+  local gid pid i
+  step "the slot group under a unit in /etc"
+  # systemd gives atcd 90 s to stop, which is more than COMMAND_TIMEOUT.
+  must "cp /usr/lib/systemd/system/atcd.service /etc/systemd/system/atcd.service && systemctl daemon-reload && systemctl restart atcd.service" "$(scaled 180 "$ACCEL")"
+  must "grep ^SupplementaryGroups= /etc/systemd/system/atcd.service"
+  expect_out '^SupplementaryGroups=systemd-journal$'
+  must "grep ^atc-slots: /etc/group"
+  gid="$(cut -d: -f3 <<< "$GUEST_OUT")"
+  must "systemctl show -p FragmentPath atcd.service"
+  expect_out '^FragmentPath=/etc/systemd/system/atcd.service$'
+  # The unit is Type=simple, so the restart returns before atcd is ready. An
+  # atcd that exits at that moment has no process to read. Try a few times, and
+  # show the last state of the unit when no try works.
+  for i in 1 2 3 4 5; do
+    must "systemctl show -p MainPID atcd.service"
+    pid="$(sed -n 's/^MainPID=//p' <<< "$GUEST_OUT")"
+    [ "${pid:-0}" != 0 ] && guest_run "grep ^Groups: /proc/$pid/status" && break
+    [ "$i" -lt 5 ] || {
+      guest_run "systemctl status --no-pager atcd.service" || true
+      die "atcd has no running process to read the groups of"
+    }
+    sleep 2
+  done
+  expect_out "[[:space:]]$gid([[:space:]]|\$)"
+  echo "ok: atcd has group atc-slots under a unit in /etc"
 }
 
 prove_factory_boot() {
@@ -276,7 +321,12 @@ prove_factory_boot() {
   expect_out '^RuntimeWatchdogUSec=30s$'
   expect_out '[Uu]sing hardware watchdog .*i6300ESB'
   echo "ok: systemd feeds the i6300esb watchdog"
+  # RAUC reads a bundle URL through an NBD device. meta-rauc builds the driver
+  # into this kernel.
+  must "test -b /dev/nbd0"
+  echo "ok: the kernel has NBD"
   prove_dbus_policy
+  prove_slot_group
 }
 
 # Stand-ins for the device-local state `atc bootstrap` writes, so the
@@ -399,8 +449,9 @@ resolve_artifacts() {
   QEMU="${native%/}/qemu-system-x86_64"
   WIC_NATIVE="$(bb_recipe_value "$IMAGE_RECIPE" STAGING_DIR_NATIVE)"
   RAUC_NATIVE="$(bb_recipe_value "$BUNDLE_RECIPE" STAGING_BINDIR_NATIVE)/rauc"
+  UNSQUASHFS="${RAUC_NATIVE%/rauc}/unsquashfs"
   local f
-  for f in "$WIC_IMAGE" "$QEMUBOOT_CONF" "$BUNDLE" "$QEMU" "$RAUC_NATIVE" \
+  for f in "$WIC_IMAGE" "$QEMUBOOT_CONF" "$BUNDLE" "$QEMU" "$RAUC_NATIVE" "$UNSQUASHFS" \
     "$DEPLOY_DIR/ovmf.code.qcow2" "$DEPLOY_DIR/ovmf.vars.qcow2"; do
     [ -e "$f" ] || die "missing build output: $f"
   done
@@ -426,6 +477,9 @@ assert_artifacts() {
   grep -q "Bundle Format:.*verity" <<< "$info" || die "the bundle is not verity: $info"
   grep -q "Version:.*'$OS_VERSION'" <<< "$info" || die "the bundle is not version '$OS_VERSION': $info"
   echo "ok: the bundle is verity, '$COMPATIBLE', '$OS_VERSION', and signed under $KEY_DIR/ca.cert.pem"
+  info="$("$UNSQUASHFS" -s "$BUNDLE" 2>&1)" || die "unsquashfs cannot read the bundle: $info"
+  check_uncompressed "$info" || die "the bundle is compressed: $info"
+  echo "ok: the bundle is uncompressed"
   # A prev.raucb that this run did not build is stale. Never compare with it.
   if [ "$SKIP_BUILD" -eq 1 ] || [ ! -f "$WORK_DIR/prev.raucb" ]; then
     echo "NOT PROVEN: --skip-build, so no second version was built to compare"
@@ -499,6 +553,30 @@ self_test_helpers() {
     die "self-test: a bundle with the wrong version passed"
   (check_two_versions "RAUC_MF_VERSION='v-prev'" "RAUC_MF_VERSION='v'" v-prev v) > /dev/null 2>&1 &&
     die "self-test: manifests with no digest passed"
+  # Saved output of `unsquashfs -s`: first a squashfs that mksquashfs wrote
+  # with -noI -noD -noF -noX, then one that it wrote with no option.
+  one='Compression gzip
+Block size 131072
+Filesystem is exportable via NFS
+Inodes are uncompressed
+Data is uncompressed
+Uids/Gids (Id table) are uncompressed
+Fragments are uncompressed
+Tailends are not packed into fragments
+Xattrs are uncompressed'
+  two='Compression gzip
+Block size 131072
+Filesystem is exportable via NFS
+Inodes are compressed
+Data is compressed
+Uids/Gids (Id table) are compressed
+Fragments are compressed
+Tailends are not packed into fragments
+Xattrs are compressed'
+  check_uncompressed "$one" || die "self-test: an uncompressed bundle failed"
+  (check_uncompressed "$two") 2> /dev/null && die "self-test: a compressed bundle passed"
+  (check_uncompressed "${one/Data is uncompressed/Data is compressed}") 2> /dev/null &&
+    die "self-test: a bundle with only its data compressed passed"
   return 0
 }
 
@@ -542,6 +620,20 @@ self_test_guest_commands() {
   [ "$n" -ge 10 ] || die "self-test: found only $n guest commands to parse"
 }
 
+# The proof must still run its checks of the OS slot delta. Nothing else in the
+# self-test fails when a check goes. Each entry is a function and one whole line
+# of it, as bash prints it.
+self_test_slot_delta_checks() {
+  local check
+  # shellcheck disable=SC2016 # the text of a call
+  for check in 'assert_artifacts check_uncompressed "$info" || die "the bundle is compressed: $info";' \
+    'prove_factory_boot must "test -b /dev/nbd0";' 'prove_factory_boot prove_slot_group' \
+    'prove_slot_group expect_out "[[:space:]]$gid([[:space:]]|\$)";'; do
+    grep -qxF -- "    ${check#* }" <<< "$(declare -f "${check%% *}")" ||
+      die "self-test: ${check%% *} does not run: ${check#* }"
+  done
+}
+
 self_test() {
   local tmp
   tmp="$(mktemp -d)"
@@ -550,6 +642,7 @@ self_test() {
   self_test_envblk "$tmp"
   self_test_build_conf "$tmp"
   self_test_guest_commands
+  self_test_slot_delta_checks
   echo "qemu-rauc-proof --self-test: OK"
 }
 

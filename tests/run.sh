@@ -46,6 +46,8 @@ run "atcd hook subordinate ids" bash "$ROOT/tests/atcd-hook-subids_test.sh" \
 run "atc-slots udev rule" bash "$ROOT/tests/atc-slots-udev_test.sh" "$ROOT"
 run "bundle hook" bash "$ROOT/tests/atc-bundle-hook_test.sh" \
   "$ROOT/recipes-core/bundles/files/atc-bundle-hook"
+run "bundle size against the store" python3 -I "$ROOT/tests/atc-bundle-store-check_test.py" \
+  "$ROOT/recipes-core/bundles/atc-bundle.bb"
 run "Tegra capsule tool" bash "$ROOT/tests/atc-tegra-capsule_test.sh" \
   "$ROOT/recipes-bsp/atc-tegra-capsule/files/atc-tegra-capsule" \
   "$ROOT/recipes-core/bundles/files/atc-bundle-hook"
