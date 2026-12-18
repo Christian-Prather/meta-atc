@@ -6,6 +6,7 @@
 # the script against a temporary root, with the values that do_install sets.
 # The cases cover a read-only-rootfs image, where the image has neither file, a
 # normal image, where the postinst already wrote them, and a read-only /etc.
+# The last part covers the group atc-slots, with a mutation for each rule.
 #
 # Usage: atcd-hook-subids_test.sh <path-to-atcd-hook-subids>
 set -euo pipefail
@@ -28,9 +29,10 @@ bad() {
   failures=$((failures + 1))
 }
 
-# new_root <name>: an empty root with an /etc directory.
+# new_root <name>: a root with an /etc directory and the group of the image.
 new_root() {
   mkdir -p "$tmp/$1/etc"
+  printf 'root:x:0:\natc-slots:x:321:\n' > "$tmp/$1/etc/group"
   printf '%s' "$tmp/$1"
 }
 
@@ -142,6 +144,171 @@ if [ "$status" -eq 1 ] && [ ! -e "$r/etc/subuid" ] && grep -q placeholder "$tmp/
 else
   bad "placeholder: exit $status, err [$(cat "$tmp/err")]"
 fi
+
+# 9. The group atc-slots. check_group <script> prints the first problem and
+#    returns 1, or returns 0. Stubs for udevadm, sync and mv log their calls.
+mkdir "$tmp/stub"
+cat > "$tmp/stub/udevadm" << 'EOF'
+#!/bin/sh
+echo "udevadm $*" >> "$STUB_LOG"
+exit "${UDEVADM_EXIT:-0}"
+EOF
+cat > "$tmp/stub/sync" << 'EOF'
+#!/bin/sh
+echo "sync $(tail -n 1 "$1")" >> "$STUB_LOG"
+EOF
+cat > "$tmp/stub/mv" << 'EOF'
+#!/bin/sh
+echo "mv" >> "$STUB_LOG"
+[ -z "${MV_FAILS:-}" ] || exit 1
+exec /bin/mv "$@"
+EOF
+chmod +x "$tmp"/stub/*
+
+# group_root: a new root whose /etc/group is from before the group.
+group_root() {
+  r="$tmp/group"
+  rm -rf "$r"
+  mkdir -p "$r/etc"
+  printf '%s\n' "$line" > "$r/etc/subuid"
+  printf '%s\n' "$line" > "$r/etc/subgid"
+  printf 'root:x:0:\natc-slots-old:x:999:\nlast:x:5:atc' > "$r/etc/group"
+  printf 'root:x:0:0::/:/bin/sh\nuser:x:700:998::/:/bin/sh\n' > "$r/etc/passwd"
+  chmod 0640 "$r/etc/group"
+  cp "$r/etc/group" "$tmp/group.before"
+  : > "$tmp/stub.log"
+}
+
+# run_group <script> [<argument>]: run it as the boot unit does, with no
+# argument, or as the postinst does.
+run_group() {
+  local s="$1"
+  shift
+  set +e
+  STUB_LOG="$tmp/stub.log" PATH="$tmp/stub:$PATH" sh "$s" "$@" > "$tmp/out" 2> "$tmp/err"
+  status=$?
+  set -e
+}
+
+# shellcheck disable=SC2015 # the part after each || ends in return 1
+check_group() {
+  local src="$1" boot="$tmp/boot-script" want gid
+  # With no argument the root is /, so this copy has the test root in its place.
+  sed "s#^root=.*#root=\"$tmp/group\"#" "$src" > "$boot"
+  want="$(cat <(printf 'root:x:0:\natc-slots-old:x:999:\nlast:x:5:atc\n') <(echo 'atc-slots:x:997:'))"
+
+  group_root
+  # What a power cut in an earlier run left.
+  printf 'root:x' > "$r/etc/group.atc-slots"
+  run_group "$boot"
+  [ "$status" -eq 0 ] || {
+    echo "a missing group: exit $status, $(cat "$tmp/err")"
+    return 1
+  }
+  [ "$(cat "$r/etc/group")" = "$want" ] || {
+    echo "wrong group file: $(cat "$r/etc/group")"
+    return 1
+  }
+  [ "$(stat -c %a "$r/etc/group")" = 640 ] || {
+    echo "the mode of /etc/group changed"
+    return 1
+  }
+  [ "$(cd "$r/etc" && echo *)" = "group passwd subgid subuid" ] || {
+    echo "a file stays in /etc"
+    return 1
+  }
+  [ "$(cat "$tmp/stub.log")" = "sync atc-slots:x:997:
+mv
+udevadm control --reload --timeout=10
+udevadm trigger --action=change --subsystem-match=block --property-match=DEVTYPE=partition" ] || {
+    echo "wrong order of the steps: $(tr '\n' ';' < "$tmp/stub.log")"
+    return 1
+  }
+
+  : > "$tmp/stub.log"
+  run_group "$boot"
+  [ "$status" -eq 0 ] && [ "$(cat "$r/etc/group")" = "$want" ] && [ ! -s "$tmp/stub.log" ] || {
+    echo "a second run changes something"
+    return 1
+  }
+
+  group_root
+  UDEVADM_EXIT=1 run_group "$boot"
+  [ "$status" -eq 0 ] && grep -q 'until the next boot' "$tmp/err" || {
+    echo "a failed udevadm: exit $status, $(cat "$tmp/err")"
+    return 1
+  }
+
+  group_root
+  run_group "$src" "$r"
+  [ "$status" -eq 0 ] && ! grep -q udevadm "$tmp/stub.log" || {
+    echo "the postinst calls udevadm"
+    return 1
+  }
+
+  # A cut or an error before the rename.
+  group_root
+  MV_FAILS=1 run_group "$boot"
+  [ "$status" -eq 1 ] && cmp -s "$tmp/group.before" "$r/etc/group" &&
+    [ ! -e "$r/etc/group.atc-slots" ] && grep -q "cannot write $r/etc/group" "$tmp/err" || {
+    echo "a failed rename: exit $status, group [$(cat "$r/etc/group")]"
+    return 1
+  }
+
+  group_root
+  for gid in {101..999}; do echo "g$gid:x:$gid:"; done > "$r/etc/group"
+  cp "$r/etc/group" "$tmp/group.before"
+  run_group "$boot"
+  [ "$status" -eq 1 ] && cmp -s "$tmp/group.before" "$r/etc/group" && grep -q 'no free system gid' "$tmp/err" || {
+    echo "no free gid: exit $status"
+    return 1
+  }
+
+  group_root
+  rm "$r/etc/group"
+  run_group "$boot"
+  [ "$status" -eq 1 ] && [ ! -e "$r/etc/group" ] || {
+    echo "no /etc/group: exit $status"
+    return 1
+  }
+}
+
+if out="$(check_group "$script")"; then
+  ok "a missing atc-slots group is added"
+else
+  bad "the atc-slots group: $out"
+fi
+
+# mutant <name> <sed expression> <text>: check_group must fail with the text.
+mutant() {
+  sed "$2" "$script" > "$tmp/mutant"
+  if cmp -s "$script" "$tmp/mutant"; then
+    bad "$1: the mutation changed nothing"
+  elif out="$(check_group "$tmp/mutant")"; then
+    bad "$1: not caught"
+  elif [[ "$out" != *"$3"* ]]; then
+    bad "$1: failed with '$out', not with '$3'"
+  else
+    ok "$1 is caught"
+  fi
+}
+mutant "a script that does not add the group" '/^add_slot_group /d' "wrong group file"
+mutant "a name that only starts with atc-slots" "s/'^atc-slots:'/'^atc-slots'/" "wrong group file"
+mutant "a gid of another group" '/cut -d: -f3 /d' "wrong group file"
+mutant "a primary gid of a user" '/cut -d: -f4 /d' "wrong group file"
+# shellcheck disable=SC2016 # the script expands these variables
+{
+  mutant "a lost newline" 's/%satc-slots:x/%.0satc-slots:x/' "wrong group file"
+  mutant "a write in place" 's/printf \(.*\) >> "$new" &&/printf \1 >> "$group" \&\&/' "wrong group file"
+  mutant "a rename before the sync" '/^      sync "$new" &&$/d' "wrong order of the steps"
+  mutant "a partial file that stays" '/^    rm -f "$new"/d' "a failed rename"
+  mutant "a new file with another mode" 's/cp -p "$group" "$new"/cat "$group" > "$new"/' "the mode of /etc/group changed"
+  mutant "a postinst that calls udevadm" 's/if \[ "$#" -eq 0 \]/if true/' "the postinst calls udevadm"
+  mutant "a gid outside the system range" 's/"$gid" -lt 101/"$gid" -lt 1/' "no free gid"
+}
+mutant "no new udev rules" '/udevadm control/s/udevadm control.*&&/true \&\&/' "wrong order of the steps"
+mutant "a failed udevadm that fails the unit" 's/^      echo "atcd-hook-subids: atcd cannot read.*/      return 1/' \
+  "a failed udevadm"
 
 if [ "$failures" -gt 0 ]; then
   echo "atcd-hook-subids_test: $failures case(s) failed" >&2

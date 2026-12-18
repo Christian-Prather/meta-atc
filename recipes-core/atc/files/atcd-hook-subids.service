@@ -6,6 +6,10 @@
 # writes the ranges again on the writable /etc. When the files have them, it
 # changes nothing. See atcd-hook-subids.
 #
+# An /etc/group from a persistent overlay can hide the group atc-slots of the
+# image. The script adds it, before atcd.service needs it. atcd.service does not
+# require this unit, so a failure here does not stop atcd.
+#
 # No condition skips the unit. On a read-only /etc it fails, and its log names
 # the file, because rootless podman in hooks cannot run without the ranges.
 [Unit]

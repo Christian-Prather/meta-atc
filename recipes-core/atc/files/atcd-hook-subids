@@ -1,5 +1,6 @@
 #!/bin/sh
-# Give the user atc-hooks its subordinate uid and gid ranges.
+# Give the user atc-hooks its subordinate uid and gid ranges, and make sure of
+# the group atc-slots.
 #
 # Usage: atcd-hook-subids [root]
 #   root  the root of the system to change. Empty means /.
@@ -18,8 +19,15 @@
 # The script changes a file only when it has no atc-hooks line. It keeps a
 # line that is there, also with other values, and every other line.
 #
-# Exit status: 0 when both files have an atc-hooks line, 1 when a file cannot
-# be written. On a read-only /etc, the unit fails and names the file.
+# The group atc-slots has the same problem. The image has it in /etc/group. But
+# an overlay on /etc that persists across OS updates can hold an older copy of
+# that file, which hides the group. 10-atc-slots.conf names the group, and
+# systemd does not start a unit that names a missing one. So the script adds
+# the group to an /etc/group that does not have it.
+#
+# Exit status: 0 when the files have their lines, 1 when a file cannot be
+# written. On a read-only /etc, the unit fails and names the file. atcd.service
+# is ordered after the unit and does not require it.
 set -eu
 
 root="${1:-}"
@@ -51,4 +59,51 @@ for f in "$root/etc/subuid" "$root/etc/subgid"; do
   fi
   echo "atcd-hook-subids: added $line to $f"
 done
+
+# Add atc-slots to /etc/group, with the highest free system gid (101 to 999, as
+# in login.defs). Only device nodes carry the group, so two slots can have
+# different gids. Each write goes to a new file, which then replaces
+# /etc/group: a power cut leaves the old file or the new one, and not a part.
+add_slot_group() {
+  group="$root/etc/group"
+  grep -q '^atc-slots:' "$group" 2> /dev/null && return 0
+  new="$group.atc-slots"
+  # The gids of all groups, and the primary gids of all users.
+  used=" $({
+    cut -d: -f3 "$group"
+    cut -d: -f4 "$root/etc/passwd"
+  } 2> /dev/null | tr '\n' ' ') "
+  gid=999
+  while :; do
+    case "$used" in *" $gid "*) gid=$((gid - 1)) ;; *) break ;; esac
+  done
+  if [ "$gid" -lt 101 ]; then
+    echo "atcd-hook-subids: no free system gid for the group atc-slots in $group" >&2
+    return 1
+  fi
+  sep=""
+  [ -z "$(tail -c 1 "$group" 2> /dev/null)" ] || sep="
+"
+  if ! {
+    cp -p "$group" "$new" &&
+      printf '%satc-slots:x:%s:\n' "$sep" "$gid" >> "$new" &&
+      sync "$new" &&
+      mv -f "$new" "$group"
+  } 2> /dev/null; then
+    rm -f "$new" 2> /dev/null || true
+    echo "atcd-hook-subids: cannot write $group. atcd needs the group atc-slots to start" >&2
+    return 1
+  fi
+  echo "atcd-hook-subids: added the group atc-slots ($gid) to $group"
+  # udev read its rules before the group was there, and ignored GROUP= in
+  # 61-atc-slots.rules. Load the rules again, and apply them to the
+  # partitions. If this fails, atcd cannot read the slots until the next boot, and
+  # it downloads whole bundles. Not at rootfs time: the postinst gives a root.
+  if [ "$#" -eq 0 ]; then
+    { udevadm control --reload --timeout=10 &&
+      udevadm trigger --action=change --subsystem-match=block --property-match=DEVTYPE=partition; } ||
+      echo "atcd-hook-subids: atcd cannot read the slot partitions until the next boot" >&2
+  fi
+}
+add_slot_group "$@" || status=1
 exit "$status"
