@@ -87,9 +87,25 @@ do_install:append:atc-slot-grub() {
 SRC_URI:append:atc-rauc-child-slots = " file://10-atc-rauc-data.conf file://atc-rauc-data.conf"
 FILES:${PN}:append:atc-rauc-child-slots = " ${nonarch_libdir}/tmpfiles.d/atc-rauc-data.conf"
 
+# The journal on UDA, so it survives a reboot and a slot switch. /var/log is on
+# tmpfs. atc-journal-data.service binds /data/journal onto it before journald
+# flushes to disk, and the journald drop-in sets Storage=persistent.
+SRC_URI:append:atc-rauc-child-slots = " \
+    file://atc-journal-data.service \
+    file://10-atc-journal-data.conf \
+    file://10-atc-persistent.conf \
+    "
+FILES:${PN}:append:atc-rauc-child-slots = " ${systemd_unitdir}/journald.conf.d"
+
 do_install:append:atc-rauc-child-slots() {
     install -d ${D}${systemd_system_unitdir}/rauc.service.d
     install -m 0644 ${WORKDIR}/10-atc-rauc-data.conf ${D}${systemd_system_unitdir}/rauc.service.d/
     install -d ${D}${nonarch_libdir}/tmpfiles.d
     install -m 0644 ${WORKDIR}/atc-rauc-data.conf ${D}${nonarch_libdir}/tmpfiles.d/
+
+    install -m 0644 ${WORKDIR}/atc-journal-data.service ${D}${systemd_system_unitdir}/
+    install -d ${D}${systemd_system_unitdir}/systemd-journal-flush.service.d
+    install -m 0644 ${WORKDIR}/10-atc-journal-data.conf ${D}${systemd_system_unitdir}/systemd-journal-flush.service.d/
+    install -d ${D}${systemd_unitdir}/journald.conf.d
+    install -m 0644 ${WORKDIR}/10-atc-persistent.conf ${D}${systemd_unitdir}/journald.conf.d/
 }

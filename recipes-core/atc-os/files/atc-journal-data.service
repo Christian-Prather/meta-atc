@@ -1,0 +1,27 @@
+# The lab opt-in ATC_RAUC_CHILD_SLOTS only. Keep the journal on UDA, so it
+# survives a reboot and a slot switch.
+#
+# /var/log is a symlink to volatile/log, on the tmpfs /var/volatile. This unit
+# binds /data/journal onto /var/volatile/log/journal before journald moves its
+# journal from /run to /var/log/journal (systemd-journal-flush.service). The
+# journald drop-in 10-atc-persistent.conf sets Storage=persistent.
+#
+# When /data does not mount, this unit fails with it, visible in
+# `systemctl --failed`. journald then keeps the journal in /run, as before.
+#
+# Each slot makes its own machine ID at its first boot, so the journal of the
+# other slot is in a different directory. Read the journals of both slots with
+# `journalctl -m`.
+[Unit]
+Description=Bind the persistent journal on /data
+DefaultDependencies=no
+RequiresMountsFor=/data /var/volatile
+Before=systemd-journal-flush.service
+# A second start does not stack a second bind.
+ConditionPathIsMountPoint=!/var/volatile/log/journal
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/mkdir -p /data/journal /var/volatile/log/journal
+ExecStart=/bin/mount --bind /data/journal /var/volatile/log/journal
