@@ -338,6 +338,16 @@ mutate "a Jetson kernel append on another feature is caught" "$TEGRA_KERNEL_BBAP
   "s/'atc', 'linux-jammy/'rauc', 'linux-jammy/" \
   "does not require linux-jammy-nvidia-tegra-atc.inc with the atc feature"
 
+# The uncompressed bundle, and the setting that turns it off.
+mutate "a slot delta off by default is caught" "$ATC_CONF_REL" \
+  's/^ATC_OS_SLOT_DELTA ??= "1"$/ATC_OS_SLOT_DELTA ??= "0"/' "default ATC_OS_SLOT_DELTA to 1"
+mutate "a second ATC_OS_SLOT_DELTA is caught" "$ATC_CONF_REL" \
+  '$a ATC_OS_SLOT_DELTA = "0"' "ATC_OS_SLOT_DELTA exactly once"
+mutate "a bundle with compressed data is caught" "$BUNDLE_REL" \
+  '/^BUNDLE_ARGS:prepend = /s/ -noD//' "does not build an uncompressed bundle"
+mutate "an inverted bundle condition is caught" "$BUNDLE_REL" \
+  "/^BUNDLE_ARGS:prepend = /s/== '1'/!= '1'/" "does not build an uncompressed bundle"
+
 # The runtime profile.
 mutate "a slot image without the runtime profile is caught" "$SLOT_REL" '/^require .*atc-ab-runtime\.inc$/d'
 mutate "a factory image without the runtime profile is caught" "$IMAGE_REL" '/^require atc-ab-runtime\.inc$/d'

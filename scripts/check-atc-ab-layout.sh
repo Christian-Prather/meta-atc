@@ -378,6 +378,14 @@ for pkg in rauc rauc-native nativesdk-rauc; do
   [ "$n" = 1 ] ||
     fail "atc.inc assigns PREFERRED_VERSION_$pkg $n times, and bitbake uses the last one"
 done
+# ATC_OS_SLOT_DELTA has the same rule: one assignment, so a build can set it.
+grep -qx 'ATC_OS_SLOT_DELTA ??= "1"' "$ATC_CONF" ||
+  fail "atc.inc does not default ATC_OS_SLOT_DELTA to 1"
+[ "$(grep -cE "${assigned}ATC_OS_SLOT_DELTA([[:space:]:?+.=]|$)" "$ATC_CONF")" = 1 ] ||
+  fail "atc.inc does not assign ATC_OS_SLOT_DELTA exactly once"
+# scripts/qemu-rauc-proof.sh reads the result from a built bundle.
+grep -qxF "BUNDLE_ARGS:prepend = \"\${@'--mksquashfs-args=\\\"-noI -noD -noF -noX\\\" ' if d.getVar('ATC_OS_SLOT_DELTA') == '1' else ''}\"" "$BUNDLE" ||
+  fail "atc-bundle.bb does not build an uncompressed bundle with ATC_OS_SLOT_DELTA = \"1\" alone"
 # PREFERRED_VERSION falls back to another recipe when no recipe has that
 # version. The version guard skips every other version, so the build stops.
 if ! grep -qxF '        raise bb.parse.SkipRecipe("%s is version %s, and the atc distro pins "' "$RAUC_VERSION_INC" ||

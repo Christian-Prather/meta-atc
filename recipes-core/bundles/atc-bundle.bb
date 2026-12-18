@@ -16,6 +16,11 @@ SRC_URI = "file://atc-bundle-hook"
 # CVE-2026-34155 case.
 RAUC_BUNDLE_FORMAT = "verity"
 
+# No compression: a compressed bundle shares no blocks with the slots of a
+# device. See ATC_OS_SLOT_DELTA in conf/distro/include/atc.inc. The value goes
+# first, so that a product can append its own --mksquashfs-args.
+BUNDLE_ARGS:prepend = "${@'--mksquashfs-args=\"-noI -noD -noF -noX\" ' if d.getVar('ATC_OS_SLOT_DELTA') == '1' else ''}"
+
 # Must equal `compatible=` in recipes-core/rauc/files/system.conf. RAUC refuses
 # a bundle whose compatible string differs. scripts/check-atc-ab-layout.sh
 # fails when the two disagree.
