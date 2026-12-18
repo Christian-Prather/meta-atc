@@ -161,6 +161,32 @@ if [ "$(grep -c . "$new/etc/subuid")" != 2 ] || ! grep -qx 'atc-hooks:200000:655
   fail "the hook did not merge /etc/subuid: $(cat "$new/etc/subuid")"
 fi
 
+# A bootstrapped device has its own atcd.service in /etc, and the hook carries
+# it. The drop-ins of the image are in /usr/lib, and they apply to that unit
+# too. So the new slot must keep its own drop-in, not the one of the old slot.
+keeps_own_dropin() {
+  local hook="$1" root="$tmp/own-dropin" dir="usr/lib/systemd/system/atcd.service.d"
+  rm -rf "$root"
+  mkdir -p "$root/old/etc/systemd/system" "$root/old/$dir" "$root/new/etc" "$root/new/$dir"
+  printf '[Service]\n' > "$root/old/etc/systemd/system/atcd.service"
+  printf 'old image\n' > "$root/old/$dir/10-atc-slots.conf"
+  printf 'new image\n' > "$root/new/$dir/10-atc-slots.conf"
+  ATC_HOOK_SOURCE_ROOT="$root/old" RAUC_SLOT_CLASS=rootfs RAUC_SLOT_MOUNT_POINT="$root/new" \
+    sh "$hook" slot-post-install > /dev/null 2>&1 || return 2
+  [ -f "$root/new/etc/systemd/system/atcd.service" ] || return 3
+  grep -qx 'new image' "$root/new/$dir/10-atc-slots.conf" 2> /dev/null
+}
+keeps_own_dropin "$HOOK" ||
+  fail "the new slot with a carried atcd.service lost its own 10-atc-slots.conf (status $?)"
+# The planted mutation: a hook that replaces the drop-in directory.
+# shellcheck disable=SC2016 # the hook expands these variables
+sed '/^    stage_capsule$/i\    d=/usr/lib/systemd/system/atcd.service.d; rm -rf "$target$d"; cp -a "$SOURCE$d" "$target$d"' \
+  "$HOOK" > "$tmp/mutated-hook"
+status=0
+keeps_own_dropin "$tmp/mutated-hook" || status=$?
+[ "$status" = 1 ] ||
+  fail "a hook that replaces the drop-in directory is not caught (status $status)"
+
 # A device that never ran `atcd --setup-rootless` gets none of its state: the
 # hook carries a path only when the old slot has it, so an update does not turn
 # rootless podman on.

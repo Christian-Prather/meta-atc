@@ -14,7 +14,7 @@ RuntimeDirectory=atcd
 Environment=ATCD_STORE_ROOT=/var/atc
 Environment=ATCD_LIBEXEC=/usr/local/libexec
 AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_KILL
-SupplementaryGroups=systemd-journal atc-slots
+SupplementaryGroups=systemd-journal
 ProtectSystem=full
 ReadWritePaths=/var/atc /var/lib/atc-hooks
 ExecStartPre=/usr/local/libexec/atcd-boot-confirm.sh
