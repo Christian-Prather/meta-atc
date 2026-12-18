@@ -2,8 +2,7 @@
 Description=atcd — atc OTA daemon
 After=network.target atcd-store-seed.service
 Requires=atcd-store-seed.service
-StartLimitIntervalSec=300
-StartLimitBurst=10
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

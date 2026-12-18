@@ -184,6 +184,10 @@ mutate "a unit that does not require the seed is caught" "$ATCD_UNIT_REL" '/^Req
   "does not require atcd-store-seed"
 mutate "a unit ordered before the seed is caught" "$ATCD_UNIT_REL" 's/^After=.*/After=network.target/' \
   "before atcd-store-seed"
+mutate "a unit with a start limit is caught" "$ATCD_UNIT_REL" \
+  's/^StartLimitIntervalSec=0$/StartLimitIntervalSec=300/' "has a start limit"
+mutate "a unit with a start burst is caught" "$ATCD_UNIT_REL" \
+  '/^StartLimitIntervalSec=0$/a StartLimitBurst=10' "has a start limit"
 mutate "a seed that runs on every boot is caught" "$SEED_UNIT_REL" '/^ConditionPathExists=/d' \
   "does not key on the done marker"
 mutate "a seed keyed on the atcd link is caught" "$SEED_UNIT_REL" \

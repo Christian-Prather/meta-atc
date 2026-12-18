@@ -418,6 +418,13 @@ grep -qx 'Requires=atcd-store-seed.service' "$ATCD_FILES/atcd.service" ||
   fail "atcd.service does not require atcd-store-seed.service, so a fresh store never starts"
 grep -qE '^After=.*\batcd-store-seed\.service\b' "$ATCD_FILES/atcd.service" ||
   fail "atcd.service can start before atcd-store-seed.service fills the store"
+# No start limit, as in the unit that `atc bootstrap` writes. With a limit, a
+# few failed starts stop atcd until a reboot, and server delivery of atcd
+# refuses the unit.
+if ! grep -qx 'StartLimitIntervalSec=0' < <(sed -n '/^\[Unit\]$/,/^\[Service\]$/p' "$ATCD_FILES/atcd.service") ||
+  [ "$(grep -c '^StartLimit' "$ATCD_FILES/atcd.service")" != 1 ]; then
+  fail "atcd.service has a start limit, so a few failed starts stop atcd until a reboot"
+fi
 # The seed is complete only when user atc can run the store's atcd. The unit
 # keys on the done marker. The script writes it last, once, and only after
 # that check. A key on the atcd link would skip a store that a power cut
