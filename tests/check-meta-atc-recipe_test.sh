@@ -213,6 +213,16 @@ base="$tmp/base"
 make_fixture "$base"
 expect pass "clean fixture passes" "$base"
 
+# More text after do_compile and do_install than a pipe holds. A reader that
+# stops at the end of the function closes the pipe, and the gate then exits 141
+# with no message. With a short recipe that depends on timing.
+dpipe="$tmp/long-recipe"
+make_fixture "$dpipe"
+for _ in {1..4000}; do
+  echo '# A comment line that makes the recipe longer than the buffer of a pipe.'
+done >> "$dpipe/meta-atc/recipes-core/atc/atcd_0.1.0.bb"
+expect pass "a recipe longer than a pipe buffer passes" "$dpipe"
+
 # 2. The recipe's libexec path diverges from atcd's libexec directory.
 d2="$tmp/libexec-drift"
 make_fixture "$d2"
