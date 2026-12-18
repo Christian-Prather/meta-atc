@@ -272,18 +272,29 @@ prove_dbus_policy() {
 # `atc bootstrap` writes in /etc does. A copy of it in /etc hides the one in
 # /usr/lib, so only the drop-in 10-atc-slots.conf can give atcd the slot group.
 prove_slot_group() {
-  local gid pid
+  local gid pid i
   step "the slot group under a unit in /etc"
-  must "cp /usr/lib/systemd/system/atcd.service /etc/systemd/system/atcd.service && systemctl daemon-reload && systemctl restart atcd.service"
+  # systemd gives atcd 90 s to stop, which is more than COMMAND_TIMEOUT.
+  must "cp /usr/lib/systemd/system/atcd.service /etc/systemd/system/atcd.service && systemctl daemon-reload && systemctl restart atcd.service" "$(scaled 180 "$ACCEL")"
   must "grep ^SupplementaryGroups= /etc/systemd/system/atcd.service"
   expect_out '^SupplementaryGroups=systemd-journal$'
   must "grep ^atc-slots: /etc/group"
   gid="$(cut -d: -f3 <<< "$GUEST_OUT")"
-  must "systemctl show -p FragmentPath -p MainPID atcd.service"
+  must "systemctl show -p FragmentPath atcd.service"
   expect_out '^FragmentPath=/etc/systemd/system/atcd.service$'
-  expect_out '^MainPID=[1-9][0-9]*$'
-  pid="$(sed -n 's/^MainPID=//p' <<< "$GUEST_OUT")"
-  must "grep ^Groups: /proc/$pid/status"
+  # The unit is Type=simple, so the restart returns before atcd is ready. An
+  # atcd that exits at that moment has no process to read. Try a few times, and
+  # show the last state of the unit when no try works.
+  for i in 1 2 3 4 5; do
+    must "systemctl show -p MainPID atcd.service"
+    pid="$(sed -n 's/^MainPID=//p' <<< "$GUEST_OUT")"
+    [ "${pid:-0}" != 0 ] && guest_run "grep ^Groups: /proc/$pid/status" && break
+    [ "$i" -lt 5 ] || {
+      guest_run "systemctl status --no-pager atcd.service" || true
+      die "atcd has no running process to read the groups of"
+    }
+    sleep 2
+  done
   expect_out "[[:space:]]$gid([[:space:]]|\$)"
   echo "ok: atcd has group atc-slots under a unit in /etc"
 }
@@ -609,6 +620,18 @@ self_test_guest_commands() {
   [ "$n" -ge 10 ] || die "self-test: found only $n guest commands to parse"
 }
 
+# The proof must still run its checks of the OS slot delta. Nothing else in the
+# self-test fails when a call goes.
+self_test_slot_delta_checks() {
+  local check
+  # shellcheck disable=SC2016 # the text of a call
+  for check in 'assert_artifacts check_uncompressed "$info" ||' \
+    'prove_factory_boot must "test -b /dev/nbd0"' 'prove_factory_boot prove_slot_group'; do
+    grep -qF -- "${check#* }" <<< "$(declare -f "${check%% *}")" ||
+      die "self-test: ${check%% *} does not run: ${check#* }"
+  done
+}
+
 self_test() {
   local tmp
   tmp="$(mktemp -d)"
@@ -617,6 +640,7 @@ self_test() {
   self_test_envblk "$tmp"
   self_test_build_conf "$tmp"
   self_test_guest_commands
+  self_test_slot_delta_checks
   echo "qemu-rauc-proof --self-test: OK"
 }
 
