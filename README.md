@@ -411,7 +411,8 @@ os rootfs {
 This alone does not stream `atc-bundle`. Without the slot delta below, atcd
 downloads the whole bundle. Publish the release to the server: a push to a
 device never streams, and sends the whole bundle. Each atcd of the channel must
-know this field. Upgrade an older atcd first, or it refuses the release.
+know this field. Upgrade an older atcd first, or it refuses the release. The
+server must accept `os` artifacts for your organization.
 
 With the slot delta, atcd finds the blocks of the new bundle that the slots of
 the device already hold. It downloads the other blocks only. The A/B image and
@@ -470,9 +471,15 @@ pin changes, a new device also needs an atcd update first.
 - **The value can be one start late.** If the store is locked, or the write takes
   more than 60 s, atcd starts without the value. The log of `atcd.service` has a
   line from `atc-os-slot-delta`, and the next start writes the value.
+- **A start of atcd can take up to 70 s longer.** This is the limit for the read
+  and the write of the value. The default time limit of systemd is 90 s. If your
+  product sets `DefaultTimeoutStartSec` to a shorter time, systemd can stop the
+  start. Set `TimeoutStartSec=90` for `atcd.service` then.
 - **An older atcd does not start while the setting has a value.** When atcd goes
   back to an older version, the image removes the value before that atcd starts.
-  This also removes a `false`, so set `false` again after the next atcd update.
+  This also removes a `false`. The next start of a newer atcd sets `true`, also
+  when the older atcd failed and the device went back by itself. Set `false`
+  again when the newer atcd runs.
 - **An older image does not remove the value.** An image built with
   `ATC_OS_SLOT_DELTA = "0"` does not remove it either. If an older atcd does not
   start on such an image, run this on the device:
@@ -487,6 +494,11 @@ pin changes, a new device also needs an atcd update first.
   cause. If atcd goes back to 0.2.6 while this is the newest OS update on the
   device, 0.2.6 starts but refuses each OS update. To repair it, update atcd
   again to a version from the list above.
+- **The slot delta uses memory.** While atcd prepares a delta, it holds the data
+  of the running slot in memory, up to half of `MemAvailable`. If the data does
+  not fit, the update is a full download. On a board that stays low on memory,
+  each update is then a full download of the larger bundle. Set
+  `ATC_OS_SLOT_DELTA = "0"` for such a board.
 - **The bundle is larger.** One test bundle had 413 MB, and 162 MB with
   compression. So each bundle uses about 250 MB more on the server. Until the
   slot delta is on, each device also downloads the larger bundle in full, and a
