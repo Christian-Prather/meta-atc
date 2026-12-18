@@ -930,12 +930,18 @@ FAKE_NVBOOTCTRL_FAIL=verify backend boot
 expect_refused "boot row 'first boot' when verify fails is refused" "row 'first boot'"
 expect_state "a failed first-boot verify writes nothing" missing
 
+# Three cases below stop a retrying boot with a signal. Such a run can leave
+# its scratch files beside the lock. So these runs have a lock directory of
+# their own, and the count of the files in $tmp below sees the other runs only.
+KILLED_LOCK="$tmp/killed-runs/lock"
+mkdir "$tmp/killed-runs"
+
 # A partner with a normal status but a count of 0 under the magic cannot
 # boot either. The launcher judges a fail over by the count.
 init A A normal normal "$STEADY_A"
 "$tmp/bin/nvbootctrl" fake-init 0 0 0 0 1 1
 set +e
-FAKE_NVBOOTCTRL_FAIL=verify PATH="$tmp/bin:$PATH" timeout 4 sh "$BACKEND" boot > /dev/null 2>&1
+ATC_NVBOOTCTRL_LOCK="$KILLED_LOCK" FAKE_NVBOOTCTRL_FAIL=verify PATH="$tmp/bin:$PATH" timeout 4 sh "$BACKEND" boot > /dev/null 2>&1
 retry_status=$?
 set -e
 if [ "$retry_status" = 124 ]; then
@@ -948,11 +954,11 @@ fi
 # for it: it gets the lock at once and refuses, because the boot decision is
 # not complete.
 init A A normal unbootable "steady=A trial=B ok=0"
-(FAKE_NVBOOTCTRL_FAIL=verify PATH="$tmp/bin:$PATH" timeout 5 sh "$BACKEND" boot > /dev/null 2>&1) &
+(ATC_NVBOOTCTRL_LOCK="$KILLED_LOCK" FAKE_NVBOOTCTRL_FAIL=verify PATH="$tmp/bin:$PATH" timeout 5 sh "$BACKEND" boot > /dev/null 2>&1) &
 retry_pid=$!
 sleep 1.5
 set +e
-PATH="$tmp/bin:$PATH" timeout 3 sh "$BACKEND" set-state A good > /dev/null 2> "$tmp/writer-err"
+ATC_NVBOOTCTRL_LOCK="$KILLED_LOCK" PATH="$tmp/bin:$PATH" timeout 3 sh "$BACKEND" set-state A good > /dev/null 2> "$tmp/writer-err"
 writer_status=$?
 wait "$retry_pid"
 set -e
@@ -996,7 +1002,7 @@ expect_ok "second run: B is on trial, not steady" "atc-nvbootctrl-backend: boot:
 
 init A A normal unbootable "steady=A trial=B ok=0"
 set +e
-FAKE_NVBOOTCTRL_FAIL=verify PATH="$tmp/bin:$PATH" timeout 4 sh "$BACKEND" boot > /dev/null 2>&1
+ATC_NVBOOTCTRL_LOCK="$KILLED_LOCK" FAKE_NVBOOTCTRL_FAIL=verify PATH="$tmp/bin:$PATH" timeout 4 sh "$BACKEND" boot > /dev/null 2>&1
 retry_status=$?
 set -e
 if [ "$retry_status" = 124 ]; then
