@@ -1,0 +1,46 @@
+#!/bin/sh
+# atc-os-slot-delta: turn on the OS slot delta of atcd, os_update.slot_delta.
+#
+# atcd.service runs this before each start of atcd, after the boot-confirm
+# guard (zz-atc-slot-delta.conf). It writes `true` only when the store has no
+# value, so a value that an operator set stays.
+#
+# The atcd in the store can be older than the image. One that does not know the
+# setting does not start while the store has a value for it, and the guard can
+# go back to such an atcd. So for that atcd this removes the value. The next
+# atcd that knows the setting gets `true` again.
+#
+# The stored value is the only state. A start that a power cut or a time limit
+# stops is safe: the next start asks again. Each failure is logged and exits 0,
+# because atcd must start without the slot delta too.
+set -u
+
+KEY=os_update.slot_delta
+
+atcd() { # <time limit in seconds> <arguments>
+  limit="$1"
+  shift
+  timeout -s KILL "$limit" "${ATCD_BIN:-/usr/local/bin/atcd}" "$@" \
+    --store-root "${ATCD_STORE_ROOT:-/var/atc}" 2>&1
+}
+
+out="$(atcd 10 --json settings get "$KEY")"
+rc=$?
+case "$out" in
+  *'"source"'*'"stored"'*) exit 0 ;;                    # the store has a value
+  *'"source"'*'"default"'*) verb=set arg="$KEY=true" ;; # it has none
+  *'has no settings yet'*) verb=set arg="$KEY=true" ;;  # a new store
+  *'unknown device setting'*) verb=unset arg="$KEY" ;;  # an older atcd
+  *)
+    echo "atc-os-slot-delta: no change; get exited $rc: $out" >&2
+    exit 0
+    ;;
+esac
+
+# The first write after an update of atcd also applies the store migrations, so
+# it gets more time. 60 s is below the 90 s that systemd gives this command. A
+# verb that the limit kills prints nothing, so the log needs the exit code. It
+# is 137 or 124, by the implementation of timeout.
+out="$(atcd 60 settings "$verb" "$arg")" ||
+  echo "atc-os-slot-delta: $verb exited $?: $out" >&2
+exit 0
