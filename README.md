@@ -398,9 +398,8 @@ Set them in `local.conf`, or in `conf/auto.conf` when a script writes
 
 ## Streamed OS updates and the slot delta
 
-To stream an OS update, set `stream #true` on the OS artifact in the `atc.kdl`
-of the release. The default is off. Without it, each device downloads the whole
-bundle:
+The first step is `stream #true` on the OS artifact in the `atc.kdl` of the
+release. The default is off:
 
 ```kdl
 os rootfs {
@@ -409,19 +408,21 @@ os rootfs {
 }
 ```
 
-Publish the release to the server. A push to a device never streams: it sends
-the whole bundle. Each atcd of the channel must know this field. Upgrade an
-older atcd first, or it refuses the release.
+This alone does not stream `atc-bundle`. Without the slot delta below, atcd
+downloads the whole bundle. Publish the release to the server: a push to a
+device never streams, and sends the whole bundle. Each atcd of the channel must
+know this field. Upgrade an older atcd first, or it refuses the release.
 
-With the slot delta, atcd also finds the blocks of the new bundle that the slots
-of the device already hold. It downloads the other blocks only. The A/B image
-and the bundle have the parts that this needs:
+With the slot delta, atcd finds the blocks of the new bundle that the slots of
+the device already hold. It downloads the other blocks only. The A/B image and
+the bundle have the parts that this needs:
 
 - RAUC has `network` and `streaming`, and the kernel has NBD. RAUC reads a
   bundle URL through an NBD device.
 - atcd has the group `atc-slots`, which can read the slot partitions and cannot
   write them. The group comes from a drop-in in `/usr/lib`, so it also applies
-  to the `atcd.service` that `atc bootstrap` writes in `/etc`.
+  to the `atcd.service` that `atc bootstrap` writes in `/etc`. A service with
+  another name does not get the group, and each update is then a full download.
 - `atc-bundle` is uncompressed. A compressed bundle shares no blocks with the
   slots.
 
@@ -437,19 +438,37 @@ sudo -u atc /usr/local/bin/atcd settings set os_update.slot_delta=true
 sudo systemctl restart atcd
 ```
 
+To turn it off again, run this on the device. `ATC_OS_SLOT_DELTA = "0"` in a
+later build does not change the setting:
+
+```sh
+sudo -u atc /usr/local/bin/atcd settings unset os_update.slot_delta
+sudo systemctl restart atcd
+```
+
 Know these limits:
 
-- **An older atcd does not start while the setting has a value.** Before you go
-  back to an older atcd, run
-  `sudo -u atc /usr/local/bin/atcd settings unset os_update.slot_delta`.
+- **An older atcd does not start while the setting has a value.** Run the
+  `unset` command above before you go back to an older atcd.
 - **The first update is a full download.** A device that takes this image as an
   OS update does so on its old kernel, which can have no NBD.
 - **The bundle is larger.** One test bundle had 413 MB, and 162 MB with
-  compression. Each bundle uses that much more storage on the server.
-- **A failed delta needs space on the device.** atcd then downloads the whole
-  bundle and makes a copy for the install. That needs two times the bundle size
-  plus 1 GiB on the store partition, about 1.9 GB for the test bundle. The
-  layer makes that partition 4 GiB, so the rest of the store can use about 2 GB.
+  compression. So each bundle uses about 250 MB more on the server. Until the
+  slot delta is on, each device also downloads the larger bundle in full, and a
+  push sends all of it.
+- **A full download needs space on the device.** That is the first update, each
+  update until the slot delta is on, and each update where the delta fails. atcd
+  downloads the bundle and makes a copy for the install. It needs two times the
+  bundle size plus 1 GiB free in the store, about 1.9 GB for the test bundle.
+  With less, atcd refuses the update.
+- **A bundle above about 1.3 GiB does not fit** in the 4 GiB store partition of
+  this layer, also when the store is empty. The limit is about 0.9 GiB when the
+  store keeps one earlier bundle. The build of `atc-bundle` gives a warning
+  above 1.3 GiB. Set `ATC_OS_SLOT_DELTA = "0"` for such an image, or make the
+  store larger.
+- **An `/etc` overlay that persists across OS updates** can hold an `/etc/group`
+  from before the group `atc-slots`. `atcd-hook-subids.service` adds the group
+  at boot, before atcd starts.
 
 If you do not use the slot delta, set `ATC_OS_SLOT_DELTA = "0"` to get the
 smaller, compressed bundle.
