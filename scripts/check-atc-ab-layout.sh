@@ -88,6 +88,11 @@ fail() {
   failures=$((failures + 1))
 }
 
+# The lines of a file, without comments and empty lines.
+code() {
+  grep -vE '^[[:space:]]*(#|$)' "$1"
+}
+
 # Succeed when a bitbake file has a top-level statement that does not carry
 # the qemux86-64 machine override. Only the statement's left-hand side counts:
 # a value or a trailing comment that holds ":qemux86-64" does not scope it.
@@ -348,17 +353,17 @@ grep -qx 'SRC_URI:append:qemux86-64 = " file://atc-watchdog.cfg"' "$KERNEL_APPEN
 # RAUC streaming. RAUC reads a bundle URL through an NBD device. Without one of
 # these parts the image still builds, and every OS update is a full download.
 # meta-rauc builds NBD into the qemu kernel. The Jetson kernel needs the
-# fragment of this layer.
-grep -qx 'PACKAGECONFIG:append = " network streaming"' "$RAUC_APPEND" ||
+# fragment of this layer. A second line can cancel the first one, so the three
+# kernel files hold exactly these lines, and one line names PACKAGECONFIG.
+[ "$(code "$RAUC_APPEND" | grep PACKAGECONFIG)" = 'PACKAGECONFIG:append = " network streaming"' ] ||
   fail "rauc-atc.inc does not build RAUC with network and streaming"
-grep -qx 'CONFIG_BLK_DEV_NBD=y' "$STREAM_CFG" ||
-  fail "atc-rauc-stream.cfg does not build NBD into the Jetson kernel"
-grep -qx 'SRC_URI:append = " file://atc-rauc-stream.cfg"' "$TEGRA_KERNEL_APPEND" ||
-  fail "the Jetson kernel does not apply atc-rauc-stream.cfg"
-grep -qxF 'FILESEXTRAPATHS:prepend := "${THISDIR}/files:"' "$TEGRA_KERNEL_APPEND" ||
-  fail "the Jetson kernel does not look for atc-rauc-stream.cfg in its files directory"
-grep -qxF "require \${@bb.utils.contains('DISTRO_FEATURES', 'atc', 'linux-jammy-nvidia-tegra-atc.inc', '', d)}" "$TEGRA_KERNEL_BBAPPEND" ||
-  fail "$(basename "$TEGRA_KERNEL_BBAPPEND") does not require linux-jammy-nvidia-tegra-atc.inc with the atc feature"
+[ "$(code "$STREAM_CFG")" = 'CONFIG_BLK_DEV_NBD=y' ] ||
+  fail "atc-rauc-stream.cfg is not CONFIG_BLK_DEV_NBD=y alone"
+[ "$(code "$TEGRA_KERNEL_APPEND")" = 'FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
+SRC_URI:append = " file://atc-rauc-stream.cfg"' ] ||
+  fail "linux-jammy-nvidia-tegra-atc.inc is not the two lines that apply files/atc-rauc-stream.cfg"
+[ "$(code "$TEGRA_KERNEL_BBAPPEND")" = "require \${@bb.utils.contains('DISTRO_FEATURES', 'atc', 'linux-jammy-nvidia-tegra-atc.inc', '', d)}" ] ||
+  fail "$(basename "$TEGRA_KERNEL_BBAPPEND") is not the one line that requires linux-jammy-nvidia-tegra-atc.inc with the atc feature"
 
 # The layer owns the RAUC version: atcd drives RAUC, and rauc-native signs
 # the bundles that the device's RAUC reads.
@@ -378,13 +383,15 @@ for pkg in rauc rauc-native nativesdk-rauc; do
   [ "$n" = 1 ] ||
     fail "atc.inc assigns PREFERRED_VERSION_$pkg $n times, and bitbake uses the last one"
 done
-# ATC_OS_SLOT_DELTA has the same rule: one assignment, so a build can set it.
-grep -qx 'ATC_OS_SLOT_DELTA ??= "1"' "$ATC_CONF" ||
-  fail "atc.inc does not default ATC_OS_SLOT_DELTA to 1"
-[ "$(grep -cE "${assigned}ATC_OS_SLOT_DELTA([[:space:]:?+.=]|$)" "$ATC_CONF")" = 1 ] ||
-  fail "atc.inc does not assign ATC_OS_SLOT_DELTA exactly once"
+# ATC_OS_SLOT_DELTA has one assignment in the whole layer, and it is weak, so a
+# build can set it. The recipes only read it.
+delta_set="$(cd "$L" && grep -rE "${assigned}ATC_OS_SLOT_DELTA([[:space:]:?+.=]|\$)" \
+  --include='*.bb' --include='*.bbappend' --include='*.inc' --include='*.bbclass' --include='*.conf' .)"
+[ "$delta_set" = './conf/distro/include/atc.inc:ATC_OS_SLOT_DELTA ??= "1"' ] ||
+  fail "the one assignment of ATC_OS_SLOT_DELTA in the layer is not '??= \"1\"' in atc.inc: $delta_set"
+# One line names BUNDLE_ARGS. A build configuration can still change it, so
 # scripts/qemu-rauc-proof.sh reads the result from a built bundle.
-grep -qxF "BUNDLE_ARGS:prepend = \"\${@'--mksquashfs-args=\\\"-noI -noD -noF -noX\\\" ' if d.getVar('ATC_OS_SLOT_DELTA') == '1' else ''}\"" "$BUNDLE" ||
+[ "$(code "$BUNDLE" | grep BUNDLE_ARGS)" = "BUNDLE_ARGS:prepend = \"\${@'--mksquashfs-args=\\\"-noI -noD -noF -noX\\\" ' if d.getVar('ATC_OS_SLOT_DELTA') == '1' else ''}\"" ] ||
   fail "atc-bundle.bb does not build an uncompressed bundle with ATC_OS_SLOT_DELTA = \"1\" alone"
 # PREFERRED_VERSION falls back to another recipe when no recipe has that
 # version. The version guard skips every other version, so the build stops.
@@ -420,10 +427,11 @@ grep -qE '^After=.*\batcd-store-seed\.service\b' "$ATCD_FILES/atcd.service" ||
   fail "atcd.service can start before atcd-store-seed.service fills the store"
 # No start limit, as in the unit that `atc bootstrap` writes. With a limit, a
 # few failed starts stop atcd until a reboot, and server delivery of atcd
-# refuses the unit.
+# refuses the unit. A drop-in can set one too. systemd allows spaces around a
+# key.
 if ! grep -qx 'StartLimitIntervalSec=0' < <(sed -n '/^\[Unit\]$/,/^\[Service\]$/p' "$ATCD_FILES/atcd.service") ||
-  [ "$(grep -c '^StartLimit' "$ATCD_FILES/atcd.service")" != 1 ]; then
-  fail "atcd.service has a start limit, so a few failed starts stop atcd until a reboot"
+  [ "$(cat "$ATCD_FILES/atcd.service" "$ATCD_FILES"/*.conf "$OS_DIR"/*.conf | grep -cE '^[[:space:]]*StartLimit')" != 1 ]; then
+  fail "atcd.service or a drop-in has a start limit, so a few failed starts stop atcd until a reboot"
 fi
 # The seed is complete only when user atc can run the store's atcd. The unit
 # keys on the done marker. The script writes it last, once, and only after
