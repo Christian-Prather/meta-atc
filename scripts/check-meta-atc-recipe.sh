@@ -221,7 +221,8 @@ if [ -n "$guard_sha" ] && [ -f "$DIGEST_HELPER" ]; then
 fi
 # do_compile runs the helper on the verified index and compares its answer,
 # and each step stops the build with bbfatal. Only the do_compile body counts,
-# with its continuation lines joined (see 3d) and its comments dropped. The
+# with its continuation lines joined (see 3d) and its comments dropped. awk reads
+# to the end: an early exit would SIGPIPE sed, as in 3d. The
 # four lines must follow each other, and nothing else may set index_guard:
 #   index_guard=$(python3 ${WORKDIR}/atcd-index-digest.py ... any) ||
 #   bbfatal ...
@@ -229,7 +230,7 @@ fi
 #   bbfatal ...
 compile_body="$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' "$RECIPE" |
   awk '/^do_compile\(\) \{/ { on = 1; next }
-    on && /^\}/ { exit }
+    /^\}/ { on = 0 }
     on && !/^[[:space:]]*(#|$)/ { sub(/^[[:space:]]+/, ""); print }')"
 # shellcheck disable=SC2016 # bitbake text, not shell expansions
 re_read='^index_guard=\$\(python3 \$\{WORKDIR\}/atcd-index-digest\.py \$local_dir/index\.json +agency/atcd-boot-confirm any\) \|\|$'
@@ -393,7 +394,7 @@ files root:\${ATC_GID} 04750, and one package that holds only that tree. Lines t
 name the tree: $podman_lines"
 install_body="$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' "$RECIPE" |
   awk '/^do_install\(\) \{/ { on = 1; next }
-    on && /^\}/ { exit }
+    /^\}/ { on = 0 }
     on && !/^[[:space:]]*(#|$)/ { sub(/^[[:space:]]+/, ""); print }')"
 for line in "$want_dirs" "$want_files" 'for h in newuidmap newgidmap; do'; do
   grep -qxF -e "$line" <<< "$install_body" ||
