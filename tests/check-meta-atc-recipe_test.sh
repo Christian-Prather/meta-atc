@@ -937,6 +937,58 @@ make_test_recipes "$d55"
 sed -i "s/!= '1'/== '0'/" "$d55/meta-atc/recipes-test/atc-test-recipe.inc"
 expect fail "an opt-in file that skips only on '0' is caught" "$d55"
 
+# 22. The openssh recipe skips without the atc distro feature, installs
+#     atc-kex.conf, and atc-kex.conf puts ML-KEM first.
+make_openssh() {
+  local dir="$1/meta-atc/recipes-connectivity/openssh"
+  mkdir -p "$dir/openssh"
+  echo 'KexAlgorithms mlkem768x25519-sha256,curve25519-sha256' > "$dir/openssh/atc-kex.conf"
+  cat > "$dir/openssh_10.3p1.bb" << 'EOF'
+do_install:append () {
+	install -D -m 0600 ${WORKDIR}/atc-kex.conf ${D}${sysconfdir}/ssh/sshd_config.d/atc-kex.conf
+}
+python () {
+    if not bb.utils.contains('DISTRO_FEATURES', 'atc', True, False, d):
+        raise bb.parse.SkipRecipe("needs atc")
+}
+EOF
+}
+
+d60="$tmp/openssh-good"
+make_fixture "$d60"
+make_openssh "$d60"
+expect pass "the openssh recipe with the skip and ML-KEM first passes" "$d60"
+
+d61="$tmp/openssh-kex-order"
+make_fixture "$d61"
+make_openssh "$d61"
+echo 'KexAlgorithms curve25519-sha256,mlkem768x25519-sha256' > "$d61/meta-atc/recipes-connectivity/openssh/openssh/atc-kex.conf"
+expect fail "a key exchange order without ML-KEM first is caught" "$d61"
+
+d62="$tmp/openssh-no-kex-conf"
+make_fixture "$d62"
+make_openssh "$d62"
+rm "$d62/meta-atc/recipes-connectivity/openssh/openssh/atc-kex.conf"
+expect fail "an openssh recipe without atc-kex.conf is caught" "$d62"
+
+d63="$tmp/openssh-no-skip"
+make_fixture "$d63"
+make_openssh "$d63"
+sed -i '/SkipRecipe/d' "$d63/meta-atc/recipes-connectivity/openssh/openssh_10.3p1.bb"
+expect fail "an openssh recipe that does not skip is caught" "$d63"
+
+d64="$tmp/openssh-no-feature-test"
+make_fixture "$d64"
+make_openssh "$d64"
+sed -i "s/'atc', True/'rauc', True/" "$d64/meta-atc/recipes-connectivity/openssh/openssh_10.3p1.bb"
+expect fail "an openssh recipe that tests another feature is caught" "$d64"
+
+d65="$tmp/openssh-no-install"
+make_fixture "$d65"
+make_openssh "$d65"
+sed -i '/atc-kex.conf/d' "$d65/meta-atc/recipes-connectivity/openssh/openssh_10.3p1.bb"
+expect fail "an openssh recipe that does not install atc-kex.conf is caught" "$d65"
+
 if [ "$failures" -gt 0 ]; then
   echo "check-meta-atc-recipe_test: $failures case(s) failed" >&2
   exit 1

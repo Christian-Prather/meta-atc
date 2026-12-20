@@ -628,4 +628,25 @@ if [ -d "$TEST_DIR" ]; then
   done < <(find -L "$TEST_DIR" -type f \( -name '*.bb' -o -name '*.bbappend' \) -print0)
 fi
 
+# 14. The openssh recipe under recipes-connectivity/openssh/ skips itself
+#     without the atc distro feature, and the image's sshd offers ML-KEM first.
+#     The layer's priority is higher than oe-core's, so without the skip, adding
+#     the layer replaces poky's openssh in every build. atc-kex.conf sets the
+#     key exchange order, and the recipe installs it into sshd_config.d/.
+SSH_DIR="$LAYER/recipes-connectivity/openssh"
+if [ -d "$SSH_DIR" ]; then
+  KEX_CONF="$SSH_DIR/openssh/atc-kex.conf"
+  [ -f "$KEX_CONF" ] || fail "recipes-connectivity/openssh/ has no openssh/atc-kex.conf, so sshd keeps its default key exchange order"
+  search '^KexAlgorithms mlkem768x25519-sha256,' "$KEX_CONF" > /dev/null ||
+    fail "atc-kex.conf does not put mlkem768x25519-sha256 first in KexAlgorithms"
+  while IFS= read -r -d '' f; do
+    search "^[^#]*bb\.utils\.contains\('DISTRO_FEATURES', 'atc', True, False, d\)" "$f" > /dev/null ||
+      fail "${f#"$LAYER"/} does not test the atc distro feature, so it replaces poky's openssh in every build"
+    search '^[^#]*raise bb\.parse\.SkipRecipe\(' "$f" > /dev/null ||
+      fail "${f#"$LAYER"/} does not raise SkipRecipe, so it replaces poky's openssh in every build"
+    search '^[^#]*install .*atc-kex\.conf \$\{D\}\$\{sysconfdir\}/ssh/sshd_config\.d/atc-kex\.conf$' "$f" > /dev/null ||
+      fail "${f#"$LAYER"/} does not install atc-kex.conf into sshd_config.d/"
+  done < <(find -L "$SSH_DIR" -maxdepth 1 -type f -name 'openssh_*.bb' -print0)
+fi
+
 echo "check-meta-atc-recipe: OK"
