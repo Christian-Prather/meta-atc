@@ -51,6 +51,10 @@ die() {
   exit 1
 }
 
+# The bitbake query: bb_recipe_value.
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/lib/bitbake.sh"
+
 while [ $# -gt 0 ]; do
   case "$1" in
     --machine)
@@ -190,6 +194,7 @@ self_test() {
   grep -qxF "  /c/layers/meta-tegra \\" "$conf/bblayers.conf" || die "self-test: no meta-tegra layer"
   grep -qxF "  /r/meta-atc \\" "$conf/bblayers.conf" || die "self-test: no meta-atc layer"
   [ "$(readlink "$conf/site.conf")" = /c/conf/site.conf ] || die "self-test: no site.conf link"
+  bitbake_self_test "$tmp"
 
   mkdir -p "$tmp/good" "$tmp/bad"
   printf '<partition_layout>\n  <partition name="APP" type="data">\n  <partition name="APP_b" type="data">\n' > "$tmp/good/flash.xml.in"
@@ -280,20 +285,20 @@ set -u
 
 # The machine bitbake actually builds, read back. A MACHINE that is not a
 # tegra234 machine would build an image this check cannot judge.
-machine_built="$(bitbake-getvar --value MACHINE)"
+machine_built="$(bb_recipe_value "" MACHINE)"
 [ "$machine_built" = "$MACHINE" ] || die "bitbake builds MACHINE=$machine_built, not $MACHINE"
-case ":$(bitbake-getvar --value MACHINEOVERRIDES):" in
+case ":$(bb_recipe_value "" MACHINEOVERRIDES):" in
   *:tegra234:*) ;;
   *) die "$MACHINE is not a tegra234 machine" ;;
 esac
 # The slot backend seam, read back from a recipe that inherits it. atc-os
 # parses with no RAUC keyring, unlike the A/B images.
-case ":$(bitbake-getvar -r atc-os --value OVERRIDES):" in
+case ":$(bb_recipe_value atc-os OVERRIDES):" in
   *:atc-slot-nvbootctrl:*) ;;
   *) die "atc-os does not carry the atc-slot-nvbootctrl override on $MACHINE" ;;
 esac
 # A panic must reboot, so the launcher counts it against the slot.
-case " $(bitbake-getvar -r l4t-launcher-extlinux --value UBOOT_EXTLINUX_KERNEL_ARGS) " in
+case " $(bb_recipe_value l4t-launcher-extlinux UBOOT_EXTLINUX_KERNEL_ARGS) " in
   *" panic=5 "*) ;;
   *) die "the extlinux.conf command line carries no panic=5" ;;
 esac
@@ -301,13 +306,13 @@ esac
 echo "=== bitbake ${RECIPES[*]} for $MACHINE"
 bitbake "${RECIPES[@]}"
 
-deploy="$(bitbake-getvar --value DEPLOY_DIR_IMAGE)"
+deploy="$(bb_recipe_value "" DEPLOY_DIR_IMAGE)"
 # APP_b is required only of the redundant layout; ATC_TEGRA_REDUNDANT = "0"
 # builds the single-APP one.
-redundant="$(bitbake-getvar --value USE_REDUNDANT_FLASH_LAYOUT)"
+redundant="$(bb_recipe_value "" USE_REDUNDANT_FLASH_LAYOUT)"
 for recipe in "${RECIPES[@]}"; do
   # IMAGE_LINK_NAME, read back: scarthgap names it <recipe>-<machine>.rootfs.
-  link="$(bitbake-getvar -r "$recipe" --value IMAGE_LINK_NAME)"
+  link="$(bb_recipe_value "$recipe" IMAGE_LINK_NAME)"
   check_archive "$deploy/$link.tegraflash.tar.gz" "$redundant"
   check_image "$deploy/$link.ext4"
 done

@@ -91,6 +91,9 @@ die() {
 # QEMU_GUEST_LIB names another copy of the lib, for a test.
 # shellcheck disable=SC1090,SC1091
 source "${QEMU_GUEST_LIB:-$SCRIPT_DIR/lib/qemu-guest.sh}"
+# The bitbake query: bb_recipe_value.
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/lib/bitbake.sh"
 
 step() {
   echo
@@ -538,6 +541,7 @@ build() {
 self_test_helpers() {
   local tmp="$1"
   qemu_guest_self_test "$tmp"
+  bitbake_self_test "$tmp"
   local one two
   one="$(printf '%s\n' "RAUC_MF_VERSION='v-prev'" "RAUC_IMAGE_DIGEST_0='aaa'")"
   two="$(printf '%s\n' "RAUC_MF_VERSION='v'" "RAUC_IMAGE_DIGEST_0='bbb'")"

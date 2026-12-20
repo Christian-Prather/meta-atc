@@ -7,7 +7,6 @@
 # The qemu guest driver for the RAUC proof and the fault suite. This is the
 # one place that knows how to boot the A/B disk through OVMF and how to talk to
 # its serial console. qemu-rauc-proof.sh and qemu-rauc-faults.sh source it.
-# It also holds bb_recipe_value, the one bitbake query that both scripts use.
 #
 # THE CONTRACT. The caller defines die(), and sets:
 #
@@ -48,14 +47,6 @@ GUEST_CONSOLE_SOCK=""
 GUEST_CONSOLE_PID=""
 
 # ── Pure helpers (the self-tests drive these) ────────────────────────────────
-
-# The value of a variable in a recipe, from bitbake-getvar. When bitbake starts
-# or reconnects to its server, it writes NOTE lines to stdout before the
-# value. The value is the last line that bitbake-getvar writes, so keep only
-# that line. Each variable that the scripts read here has a one-line value.
-bb_recipe_value() {
-  { bitbake-getvar --value -r "$1" "$2" 2> /dev/null || true; } | tail -n 1
-}
 
 # A guest timeout for this accelerator.
 scaled() {
@@ -171,16 +162,6 @@ qemu_guest_self_test() {
   printf '%s\n' 'must "echo ok"' 'guest_run "echo '"'"'open"' > "$tmp/cmds"
   (guest_commands_parse "$tmp/cmds") > /dev/null 2>&1 &&
     die "self-test: a guest command with an open quote parsed"
-  # A stub bitbake-getvar that writes the NOTE lines of a server reconnect
-  # before the value, as a real one does.
-  mkdir "$tmp/bin"
-  # shellcheck disable=SC2016 # the stub expands $4, not this shell
-  printf '%s\n' '#!/bin/sh' 'echo "NOTE: Reconnecting to bitbake server..."' \
-    'echo "NOTE: Retrying server connection (#1)... (01:57:53.726020)"' \
-    'echo "/work/tmp/deploy/images/$4"' > "$tmp/bin/bitbake-getvar"
-  chmod +x "$tmp/bin/bitbake-getvar"
-  [ "$(PATH="$tmp/bin:$PATH" bb_recipe_value atc-image-ab qemux86-64)" = /work/tmp/deploy/images/qemux86-64 ] ||
-    die "self-test: bb_recipe_value kept the bitbake NOTE lines"
   return 0
 }
 
