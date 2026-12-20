@@ -433,10 +433,6 @@ run_guest_proof() {
 
 # ── The build and the artifact assertions ────────────────────────────────────
 
-bb_recipe_value() {
-  bitbake-getvar --value -r "$1" "$2" 2> /dev/null || true
-}
-
 resolve_artifacts() {
   local link_name native
   DEPLOY_DIR="$(bb_recipe_value "$IMAGE_RECIPE" DEPLOY_DIR_IMAGE)"
