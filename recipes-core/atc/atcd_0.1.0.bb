@@ -534,8 +534,10 @@ RDEPENDS:${PN} += "${PN}-boot-confirm ${PN}-service ${PN}-podman-helpers"
 # The helpers belong to group atc, which ${PN}-service adds. The package
 # manager must install that package first, or the files get group root.
 RDEPENDS:${PN}-podman-helpers += "${PN}-service"
-# The sudoers rule needs sudo.
-RDEPENDS:${PN}-service += "sudo"
+# The sudoers rule needs sudo. The token lines of atcd.service need head -c,
+# which poky's busybox does not build. `atc bootstrap atcd install` needs
+# coreutils and findutils on the device.
+RDEPENDS:${PN}-service += "sudo coreutils findutils"
 
 # The release binary is a static musl ELF: it has no dynamic dependencies for
 # bitbake to resolve, and it is not built by this recipe's toolchain.
