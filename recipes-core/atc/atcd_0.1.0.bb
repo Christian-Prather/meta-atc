@@ -60,8 +60,8 @@ INHIBIT_SYSROOT_STRIP = "1"
 
 # The track and version of the pinned release. Both must equal the values in
 # files/atcd-release/index.json, or install-atcd.sh refuses the index.
-ATCD_TRACK = "nightly"
-ATCD_VERSION = "0.2.6-rc.202611300801.g39daa7cc7a6c"
+ATCD_TRACK = "stable"
+ATCD_VERSION = "0.3.0"
 
 # The layer's own files for the device-side install: the units, the store
 # seed, the tmpfiles entry, the hook user's stop timeout and sudoers rule,
@@ -136,14 +136,14 @@ ATCD_TARGET:aarch64 = "linux-aarch64-musl"
 # The sha256 of the atcd binary of ATCD_VERSION for each target. It is the
 # "digest" of the agency/atcd entry in the signed index, and the blob address.
 ATCD_SHA256 = ""
-ATCD_SHA256:x86-64 = "3faff2de21c7019d409a708761ade9c6d290e9fa586d9ff7abb36edda3e92ec8"
-ATCD_SHA256:aarch64 = "9b1d90744696c038537f28d3b9c8ea03d7caf333a5c746b85238f86ba362a384"
+ATCD_SHA256:x86-64 = "ddf18b221e030882885389b6f061389848f5fa550bec0530f328ebbd17284c5b"
+ATCD_SHA256:aarch64 = "faea4d7f5d551587c2f2ed364a57407f645b3221d2dbeb610a3663d7a9051062"
 
 # The boot-confirm guard of the same release. It is the "digest" of the
 # agency/atcd-boot-confirm entry, target "any", in the signed index. do_compile
 # refuses a guard that the signed index does not name. In follow mode the
 # recipe takes it from the index, like ATCD_SHA256.
-ATCD_GUARD_SHA256 = "f3959b158f044d7fb498649d1bb0fdf5db1a54102b807609dc82b4841ccc2e9f"
+ATCD_GUARD_SHA256 = "3bf3b20e5429c3175d01831d3ecb21e7a9f7597442e5c79e08479ea7331f7fa8"
 
 # The podman bundle of the same release for each target. It is the "digest"
 # of the agency/podman entry in the signed index, and the blob address. The

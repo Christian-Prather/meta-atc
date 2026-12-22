@@ -95,13 +95,13 @@ recipe pins, not the newest release. `recipes-core/atc/atcd_0.1.0.bb` pins
 the track, the version and the sha256 of each target's binary:
 
 ```
-ATCD_TRACK = "nightly"
-ATCD_VERSION = "0.2.6-rc.202611202013.g2c7d0dfbc381"
-ATCD_SHA256:x86-64 = "0eec49f3..."
-ATCD_SHA256:aarch64 = "539859d5..."
-ATCD_GUARD_SHA256 = "f91e86a5..."
-ATCD_PODMAN_SHA256:x86-64 = "5b021086..."
-ATCD_PODMAN_SHA256:aarch64 = "54f42723..."
+ATCD_TRACK = "stable"
+ATCD_VERSION = "0.3.0"
+ATCD_SHA256:x86-64 = "ddf18b22..."
+ATCD_SHA256:aarch64 = "faea4d7f..."
+ATCD_GUARD_SHA256 = "3bf3b20e..."
+ATCD_PODMAN_SHA256:x86-64 = "f9752f2a..."
+ATCD_PODMAN_SHA256:aarch64 = "e52f8b6a..."
 ATCD_INSTALLER_SHA256 = "394dbf8f..."
 ```
 
@@ -447,9 +447,6 @@ stable 0.3.0 or later:
 - **The `atc` that you run `atc bootstrap` with.** An older `atc` installs an
   older atcd, which refuses the settings of a device that has this one.
   Bootstrap then stops.
-
-The atcd that this layer pins is older and does not know the setting. Until the
-pin changes, a new device also needs an atcd update first.
 
 ### Turn it off
 
