@@ -48,7 +48,15 @@ With the feature, each machine gets these changes to other layers' recipes:
 | `rauc` | version `ATC_RAUC_VERSION`, `network` and `streaming`, the atc D-Bus policy, no `rauc-mark-good` | the same | the same |
 | `rauc-native`, `nativesdk-rauc` | version `ATC_RAUC_VERSION` | the same | the same |
 | `rauc-conf` | the GRUB `system.conf` and the keyring | the GRUB `system.conf` and the keyring | the nvbootctrl `system.conf` and the keyring |
+| `openssh` | version 10.3p1, ML-KEM key exchange first | the same | the same |
 | meta-tegra BSP | none | none | the redundant flash layout, one boot per trial, a 4 GiB `UDA`, `panic=5`, and the flash tools under qemu on an arm64 build host |
+
+The layer also picks the OpenSSH version. poky scarthgap carries OpenSSH 9.6p1,
+and the ML-KEM key exchange `mlkem768x25519-sha256` needs 9.9 or later.
+`recipes-connectivity/openssh/` holds openembedded-core's wrynose recipe for
+10.3p1, with its CVE patches. `atc-kex.conf` puts `mlkem768x25519-sha256`
+first, then `sntrup761x25519-sha512@openssh.com`, then the classical exchanges.
+Without the `atc` feature, the recipe is skipped and poky's 9.6p1 builds.
 
 The layer picks the RAUC version, because atcd drives RAUC. `atc.inc` sets
 `ATC_RAUC_VERSION` and the `PREFERRED_VERSION` of `rauc`, `rauc-native` and
