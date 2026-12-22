@@ -182,6 +182,16 @@ mutate "an inherit in the GRUB append is caught" "$GRUB_APPEND_REL" '$a inherit 
 mutate "a unit that runs the image's atcd is caught" "$ATCD_UNIT_REL" \
   's#^ExecStart=/var/atc/[^ ]* #ExecStart=/usr/bin/atcd #' "does not run"
 mutate "a unit without the guard is caught" "$ATCD_UNIT_REL" '/^ExecStartPre=/d' "boot-confirm guard"
+mutate "a unit without the token check is caught" "$ATCD_UNIT_REL" '/^ExecStartPre=-\/bin/d' "spent enrollment token"
+mutate "a unit without the token removal is caught" "$ATCD_UNIT_REL" '/^ExecStartPre=-+/d' "spent enrollment token"
+mutate "a token check that runs as root is caught" "$ATCD_UNIT_REL" \
+  's#^ExecStartPre=-/bin#ExecStartPre=-+/bin#' "spent enrollment token"
+mutate "a token removal that reads the store as root is caught" "$ATCD_UNIT_REL" \
+  '/^ExecStartPre=-+/s#exit 0.$#cat /var/atc/LAYOUT_VERSION; &#' "in the store of user atc"
+mutate "an atcd-service without coreutils is caught" "$ATCD_RECIPE_REL" \
+  's/"sudo coreutils findutils"/"sudo findutils"/' "does not need coreutils"
+mutate "an atcd-service without findutils is caught" "$ATCD_RECIPE_REL" \
+  's/"sudo coreutils findutils"/"sudo coreutils"/' "does not need findutils"
 mutate "a unit that does not require the seed is caught" "$ATCD_UNIT_REL" '/^Requires=atcd-store-seed/d' \
   "does not require atcd-store-seed"
 mutate "a unit ordered before the seed is caught" "$ATCD_UNIT_REL" 's/^After=.*/After=network.target/' \

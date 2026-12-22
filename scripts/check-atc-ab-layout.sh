@@ -462,6 +462,23 @@ grep -qE "^ExecStart=$store_link run .*--store-root /var/atc( |\$)" "$ATCD_FILES
   fail "atcd.service does not run $store_link on the store /var/atc"
 grep -qx "ExecStartPre=$guard" "$ATCD_FILES/atcd.service" ||
   fail "atcd.service does not run the boot-confirm guard $guard before atcd"
+# Two lines after the guard remove the enrollment token that the device used.
+# The first runs as user atc and compares the token with the record in the
+# store. The second runs as root ("+") and opens no file of user atc. "-" lets
+# atcd start when a line fails.
+mapfile -t pre < <(grep '^ExecStartPre=' "$ATCD_FILES/atcd.service")
+if [ "${#pre[@]}" != 3 ] || [ "${pre[0]}" != "ExecStartPre=$guard" ] ||
+  [[ "${pre[1]}" != "ExecStartPre=-/bin/sh -c '"*'touch "$$m"'* ]] ||
+  [[ "${pre[2]}" != "ExecStartPre=-+/bin/sh -c '"*'rm -f "$$t"'* ]]; then
+  fail "atcd.service does not remove the spent enrollment token after the guard"
+fi
+if [[ "${pre[2]:-}" == *"/var/atc"* ]]; then
+  fail "the root line of atcd.service names a path in the store of user atc"
+fi
+grep -qE '^RDEPENDS:\$\{PN\}-service \+= ".*\bcoreutils\b' "$ATCD_RECIPE" ||
+  fail "atcd-service does not need coreutils, so the token lines have no head -c"
+grep -qE '^RDEPENDS:\$\{PN\}-service \+= ".*\bfindutils\b' "$ATCD_RECIPE" ||
+  fail "atcd-service does not need findutils, which the install of atcd uses"
 grep -qx 'Requires=atcd-store-seed.service' "$ATCD_FILES/atcd.service" ||
   fail "atcd.service does not require atcd-store-seed.service, so a fresh store never starts"
 grep -qE '^After=.*\batcd-store-seed\.service\b' "$ATCD_FILES/atcd.service" ||
