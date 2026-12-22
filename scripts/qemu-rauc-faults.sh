@@ -88,6 +88,9 @@ step() {
 # QEMU_GUEST_LIB names another copy of the lib, for a test.
 # shellcheck disable=SC1090,SC1091
 source "${QEMU_GUEST_LIB:-$SCRIPT_DIR/lib/qemu-guest.sh}"
+# The bitbake query: bb_recipe_value.
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/lib/bitbake.sh"
 
 # ── The tables ───────────────────────────────────────────────────────────────
 
@@ -878,10 +881,6 @@ run_suite() {
 
 # ── The build (on the build host) ──────────────────────────────────────────────
 
-bb_recipe_value() {
-  bitbake-getvar --value -r "$1" "$2" 2> /dev/null || true
-}
-
 # Build the base images through qemu-rauc-proof.sh, which also asserts them,
 # then the fault bundles. Stage everything under IMAGES_DIR with fixed names.
 build_and_stage() {
@@ -1113,6 +1112,7 @@ self_test() {
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' RETURN
   qemu_guest_self_test "$tmp"
+  bitbake_self_test "$tmp"
   [ "$(scaled "$WATCHDOG_TIMEOUT" tcg)" = "$((WATCHDOG_TIMEOUT * TCG_FACTOR))" ] ||
     die "self-test: the watchdog timeout does not scale under TCG"
   self_test_tables
