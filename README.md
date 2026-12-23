@@ -297,7 +297,10 @@ device-side install of atcd would write:
 - the users `atc` and `atc-hooks` and the group `atc`, with fixed ids (2000,
   2001 and 2000);
 - `atcd.service`, enabled, and the boot-confirm guard it runs first. After the
-  device enrolled, the next start of atcd removes `/etc/atc/enroll.token`;
+  device enrolled, the next start of atcd removes `/etc/atc/enroll.token`, if
+  atcd recorded the digest of the token when it enrolled. The pinned atcd 0.3.0
+  does not record it, so the file stays. Use a single-use token, or delete the
+  file after the device enrolled;
 - the owner and mode of the store root `/var/atc`, set by systemd-tmpfiles at
   boot;
 - the `/usr/local/bin/atcd` link, the sudoers rule, subordinate ids and linger
