@@ -53,7 +53,8 @@ configuration. See "atcd license" in the meta-atc README.'
 # build needs no network.
 #
 # To take a new release, follow "atcd" in README.md: replace the two index
-# files, then set ATCD_VERSION and both ATCD_SHA256 values from the new index.
+# files, then set ATCD_VERSION, the sha256 pins and the three *_BLOB_DIR values
+# from the new index.
 INHIBIT_PACKAGE_STRIP = "1"
 INHIBIT_PACKAGE_DEBUG_SPLIT = "1"
 INHIBIT_SYSROOT_STRIP = "1"
@@ -114,7 +115,8 @@ SYSTEMD_SERVICE:${PN}-service = "atcd.service atcd-hook-subids.service"
 # no podman entry skips the recipe. So a new release
 # changes the task signature and rebuilds atcd and the image. The index and its
 # signature go to ATCD_FOLLOW_DIR, one directory for each version, and
-# do_compile checks them with install-atcd.sh as for a pin.
+# do_compile checks them with install-atcd.sh as for a pin. The blob
+# directories below come from the "url" of each index entry.
 #
 # The parse needs network access. With BB_NO_NETWORK = "1", or a host that
 # BB_ALLOWED_NETWORKS does not name, bitbake skips the recipe. The same layer
@@ -168,6 +170,15 @@ ATCD_INSTALLER_FILE = "install-atcd-${ATCD_INSTALLER_SHA256}.sh"
 # recipe at parse time, instead of a failed fetch of an empty URL.
 COMPATIBLE_HOST = "(x86_64|aarch64).*-linux.*"
 
+# The directory of each blob under https://atc.dev/agency/: "blobs" or
+# "ci/blobs". The "url" of the index entry names it. In follow mode the recipe
+# takes each value from there. The parse does not check the signature, so an
+# entry with any other url skips the recipe. The installer is a pin in both
+# modes, so SRC_URI always gets it from "blobs".
+ATCD_BLOB_DIR = "blobs"
+ATCD_GUARD_BLOB_DIR = "blobs"
+ATCD_PODMAN_BLOB_DIR = "blobs"
+
 # The index files are the signed index of the pinned release, byte for byte
 # as the origin served it. The guard, install-atcd.sh and the binary come from
 # the release blob store by sha256, and do_fetch checks each one. Each file
@@ -176,10 +187,10 @@ COMPATIBLE_HOST = "(x86_64|aarch64).*-linux.*"
 SRC_URI = "file://atcd-release/index.json \
            file://atcd-release/index.json.sig \
            file://atcd-index-digest.py \
-           https://atc.dev/agency/blobs/sha256/${ATCD_SHA256};downloadfilename=atcd-${ATCD_VERSION}-${ATCD_TARGET};sha256sum=${ATCD_SHA256} \
-           https://atc.dev/agency/blobs/sha256/${ATCD_GUARD_SHA256};downloadfilename=${ATCD_GUARD_FILE};sha256sum=${ATCD_GUARD_SHA256} \
+           https://atc.dev/agency/${ATCD_BLOB_DIR}/sha256/${ATCD_SHA256};downloadfilename=atcd-${ATCD_VERSION}-${ATCD_TARGET};sha256sum=${ATCD_SHA256} \
+           https://atc.dev/agency/${ATCD_GUARD_BLOB_DIR}/sha256/${ATCD_GUARD_SHA256};downloadfilename=${ATCD_GUARD_FILE};sha256sum=${ATCD_GUARD_SHA256} \
            https://atc.dev/agency/blobs/sha256/${ATCD_INSTALLER_SHA256};downloadfilename=${ATCD_INSTALLER_FILE};sha256sum=${ATCD_INSTALLER_SHA256} \
-           https://atc.dev/agency/blobs/sha256/${ATCD_PODMAN_SHA256};downloadfilename=${ATCD_PODMAN_FILE};sha256sum=${ATCD_PODMAN_SHA256};unpack=0 \
+           https://atc.dev/agency/${ATCD_PODMAN_BLOB_DIR}/sha256/${ATCD_PODMAN_SHA256};downloadfilename=${ATCD_PODMAN_FILE};sha256sum=${ATCD_PODMAN_SHA256};unpack=0 \
            "
 SRC_URI += "${ATCD_LAYER_FILES}"
 
@@ -216,18 +227,32 @@ def atcd_follow_track(d):
     # Parse this recipe again on every run, as AUTOREV does, so that the next
     # build sees a new release.
     d.setVar('__BB_DONT_CACHE', '1')
+
+    def skip(message):
+        # The message can hold text from the server, so keep plain characters
+        # only. Every skip in this function goes through here.
+        raise bb.parse.SkipRecipe(re.sub(r'''[^A-Za-z0-9_ \[\]().,:;/'"%=+-]''', '?', message))
+
     track = d.getVar('ATCD_FOLLOW_TRACK')
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]*', track):
-        raise bb.parse.SkipRecipe('ATCD_FOLLOW_TRACK is %r, not a track name such as "nightly"' % track)
+        skip('ATCD_FOLLOW_TRACK is %r, not a track name such as "nightly"' % track)
     url = '%s/%s/index.json' % (d.getVar('ATCD_BASE_URL').rstrip('/'), track)
     try:
         bb.fetch2.check_network_access(d, 'atcd: read the %s index' % track, url)
     except bb.fetch2.NetworkAccess as e:
-        raise bb.parse.SkipRecipe('ATCD_FOLLOW_TRACK reads %s at parse time, '
-                                  'and network access is off: %s' % (url, e))
+        skip('ATCD_FOLLOW_TRACK reads %s at parse time, '
+             'and network access is off: %s' % (url, e))
+
+    # check_network_access checked the host of this URL only, so do not follow a
+    # redirect. urllib then raises an HTTPError, and the recipe is skipped.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect)
 
     def get(u):
-        with urllib.request.urlopen(u, timeout=60) as r:
+        with opener.open(u, timeout=60) as r:
             return r.read()
 
     # A release can replace the index between two reads. Read it again after
@@ -236,38 +261,36 @@ def atcd_follow_track(d):
         try:
             index, sig, again = get(url), get(url + '.sig'), get(url)
         except Exception as e:
-            raise bb.parse.SkipRecipe('atcd: cannot read %s: %s' % (url, e))
+            skip('atcd: cannot read %s: %s' % (url, e))
         if index == again:
             break
     else:
-        raise bb.parse.SkipRecipe('atcd: %s changed during three reads. Run bitbake again.' % url)
+        skip('atcd: %s changed during three reads. Run bitbake again.' % url)
 
     try:
         doc = json.loads(index)
         if doc['track'] != track:
-            raise ValueError('the index is for track %s' % doc['track'])
+            raise ValueError('the index is for track %r' % doc['track'])
         version = doc['version']
         if not re.fullmatch(r'[0-9A-Za-z][0-9A-Za-z.+_-]*', version):
             raise ValueError('bad version %r' % version)
-        digests = {}
-        for pair in d.getVar('ATCD_FOLLOW_TARGETS').split():
-            override, target = pair.split(':', 1)
-            digest = doc['artifacts']['agency/atcd'][target]['digest']
-            if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
-                raise ValueError('bad digest %r for %s' % (digest, target))
-            digests[override] = digest.split(':', 1)[1]
-        podman = {}
-        for pair in d.getVar('ATCD_FOLLOW_TARGETS').split():
-            override, target = pair.split(':', 1)
-            digest = doc['artifacts']['agency/podman'][target]['digest']
-            if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest):
-                raise ValueError('bad podman digest %r for %s' % (digest, target))
-            podman[override] = digest.split(':', 1)[1]
-        guard = doc['artifacts']['agency/atcd-boot-confirm']['any']['digest']
-        if not re.fullmatch(r'sha256:[0-9a-f]{64}', guard):
-            raise ValueError('bad digest %r for the boot-confirm guard' % guard)
+        def blob(name, target):
+            entry = doc['artifacts'][name][target]
+            digest = re.fullmatch(r'sha256:([0-9a-f]{64})', entry['digest'])
+            if not digest:
+                raise ValueError('bad digest %r for %s %s' % (entry['digest'], name, target))
+            url = entry.get('url')
+            for blob_dir in ('blobs', 'ci/blobs'):
+                if url == 'https://atc.dev/agency/%s/sha256/%s' % (blob_dir, digest.group(1)):
+                    return digest.group(1), blob_dir
+            raise ValueError('bad url %r for %s %s' % (url, name, target))
+
+        targets = [p.split(':', 1) for p in d.getVar('ATCD_FOLLOW_TARGETS').split()]
+        atcd = {override: blob('agency/atcd', target) for override, target in targets}
+        podman = {override: blob('agency/podman', target) for override, target in targets}
+        guard, guard_dir = blob('agency/atcd-boot-confirm', 'any')
     except (ValueError, KeyError, TypeError, AttributeError) as e:
-        raise bb.parse.SkipRecipe('atcd: cannot use the index at %s: %s' % (url, e))
+        skip('atcd: cannot use the index at %s: %s' % (url, e))
 
     # FILESPATH finds atcd-release/ here before the pinned copy in files/.
     # install-atcd.sh still checks the signature in do_compile.
@@ -295,11 +318,14 @@ def atcd_follow_track(d):
     d.prependVar('FILESEXTRAPATHS', release + ':')
     d.setVar('ATCD_TRACK', track)
     d.setVar('ATCD_VERSION', version)
-    for override, digest in digests.items():
+    for override, (digest, blob_dir) in atcd.items():
         d.setVar('ATCD_SHA256:' + override, digest)
-    for override, digest in podman.items():
+        d.setVar('ATCD_BLOB_DIR:' + override, blob_dir)
+    for override, (digest, blob_dir) in podman.items():
         d.setVar('ATCD_PODMAN_SHA256:' + override, digest)
-    d.setVar('ATCD_GUARD_SHA256', guard.split(':', 1)[1])
+        d.setVar('ATCD_PODMAN_BLOB_DIR:' + override, blob_dir)
+    d.setVar('ATCD_GUARD_SHA256', guard)
+    d.setVar('ATCD_GUARD_BLOB_DIR', guard_dir)
     bb.debug(1, 'atcd: following %s at %s' % (track, version))
 
 python () {

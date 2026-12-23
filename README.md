@@ -113,7 +113,7 @@ ATCD_PODMAN_SHA256:aarch64 = "e52f8b6a..."
 ATCD_INSTALLER_SHA256 = "394dbf8f..."
 ```
 
-`do_fetch` downloads four files from `https://atc.dev/agency/blobs/sha256/<sha256>`
+`do_fetch` downloads four files from the blob store at `https://atc.dev/agency/`
 and checks the sha256 of each: the binary, the boot-confirm guard,
 `install-atcd.sh` and the podman bundle (see "podman helpers" below). The layer keeps no copy of the guard or of the script.
 `do_compile` then runs `install-atcd.sh` with no network access, against the
@@ -143,7 +143,7 @@ works with `BB_NO_NETWORK = "1"`.
 2. Read the version and the digests from the index:
 
    ```sh
-   python3 -c 'import json; d = json.load(open("index.json")); print(d["track"], d["version"]); [print(p, t, e["digest"]) for p in ("agency/atcd", "agency/atcd-boot-confirm", "agency/install-atcd", "agency/podman") for t, e in sorted(d["artifacts"][p].items())]'
+   python3 -c 'import json; d = json.load(open("index.json")); print(d["track"], d["version"]); [print(p, t, e["digest"], e["url"]) for p in ("agency/atcd", "agency/atcd-boot-confirm", "agency/install-atcd", "agency/podman") for t, e in sorted(d["artifacts"][p].items())]'
    ```
 
 3. Set `ATCD_TRACK` and `ATCD_VERSION` to those values. Set
@@ -152,8 +152,13 @@ works with `BB_NO_NETWORK = "1"`.
    `ATCD_GUARD_SHA256` to the `agency/atcd-boot-confirm` digest, without the
    `sha256:` prefix. Set `ATCD_PODMAN_SHA256:x86-64` and
    `ATCD_PODMAN_SHA256:aarch64` to the two `agency/podman` digests the same
-   way. A new podman digest changes the helper directory in the image. Change `ATCD_INSTALLER_SHA256` only to take a new
-   `install-atcd.sh`. Read the script at
+   way. A new podman digest changes the helper directory in the image. Set
+   `ATCD_BLOB_DIR`, `ATCD_GUARD_BLOB_DIR` and `ATCD_PODMAN_BLOB_DIR` from the
+   `url` of each entry: `blobs` for `https://atc.dev/agency/blobs/`, and
+   `ci/blobs` for `https://atc.dev/agency/ci/blobs/`. If the two targets
+   differ, add an override, for example `ATCD_PODMAN_BLOB_DIR:aarch64`. Change
+   `ATCD_INSTALLER_SHA256` only to take a new `install-atcd.sh`, from a stable
+   release. Read the script at
    `https://atc.dev/agency/blobs/sha256/<sha256>` before you pin it.
 
 4. Run `tests/run.sh`. The recipe gate fails when the recipe and the index do
@@ -177,6 +182,12 @@ index. It takes `ATCD_GUARD_SHA256` from the `agency/atcd-boot-confirm` entry,
 and both `ATCD_PODMAN_SHA256` values from the `agency/podman` entry. A release
 with no guard entry or no podman entry skips the recipe.
 
+The recipe downloads each of these blobs from the `url` of its index entry. It
+accepts two forms, both with the digest of that entry:
+`https://atc.dev/agency/blobs/sha256/<sha256>` and
+`https://atc.dev/agency/ci/blobs/sha256/<sha256>`. Any other `url` skips the
+recipe. `install-atcd.sh` is a pin, and always comes from the first form.
+
 Do not set `ATCD_TRACK` in `local.conf`: the recipe pins it, so the recipe's
 value wins. A new release changes the task signature, so the next build
 rebuilds atcd and the image. An unchanged release
@@ -194,6 +205,8 @@ Know the cost before you turn it on:
   `BB_ALLOWED_NETWORKS` set without `atc.dev`, bitbake skips the recipe and
   names the reason.
 - bitbake parses the recipe on each run, so each run reads the index once.
+- The recipe does not follow a redirect of the index. If `ATCD_BASE_URL` names
+  a server that redirects, bitbake skips the recipe.
 
 `ATCD_BASE_URL` (default `https://atc.dev/agency`) and `ATCD_FOLLOW_DIR`
 (default `${DL_DIR}/atcd-follow`) change where the index comes from and where
@@ -245,7 +258,8 @@ premirror or a mirror gets no credential. A build that finds the binary in
 
 The contract that the blob server must keep:
 
-- A `GET` of `https://atc.dev/agency/blobs/sha256/<sha256>` with no
+- A `GET` of `https://atc.dev/agency/blobs/sha256/<sha256>` or
+  `https://atc.dev/agency/ci/blobs/sha256/<sha256>` with no
   `Authorization` header, or with a credential that is not valid, gets
   `401` and `WWW-Authenticate: Basic realm="atc"`. Without that header, wget
   does not send the credential.

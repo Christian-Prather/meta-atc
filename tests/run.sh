@@ -41,6 +41,8 @@ done
 
 run "atcd index digest helper" bash "$ROOT/tests/atcd-index-digest_test.sh" \
   "$ROOT/recipes-core/atc/files/atcd-index-digest.py"
+run "atcd blob URLs" python3 -I "$ROOT/tests/atcd-follow-track_test.py" \
+  "$ROOT/recipes-core/atc/atcd_0.1.0.bb"
 run "atcd hook subordinate ids" bash "$ROOT/tests/atcd-hook-subids_test.sh" \
   "$ROOT/recipes-core/atc/files/atcd-hook-subids"
 run "atc-slots udev rule" bash "$ROOT/tests/atc-slots-udev_test.sh" "$ROOT"
